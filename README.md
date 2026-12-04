@@ -3,6 +3,25 @@
 A Raspberry Pi that turns on with the TV and plays an endless full-screen slideshow of the
 **photos and videos** in a folder (or on a USB stick). No keyboard, mouse or desktop needed.
 
+## Which Pi?
+
+| | Pi 1 B+, 2, 3 | Pi 4, Pi 5 |
+|---|---|---|
+| **OS** | Raspberry Pi OS (Legacy) Lite, **Buster**, 32-bit | Raspberry Pi OS **Lite (64-bit)**, the current one |
+| **Plays with** | `omxplayer` (videos) + `fbi` (photos) | `mpv` (photos and videos, one smooth playlist) |
+| **Videos** | H.264 .mp4, up to 1080p30 | H.264 up to 1080p60; **H.265 (HEVC) up to 4K** |
+| **Power** | 5V 2A | Official supply: 15W USB-C (Pi 4), **27W USB-C (Pi 5)** |
+| **HDMI cable** | Full-size HDMI | **Micro-HDMI** to HDMI. Use the port next to the USB-C power socket (HDMI 0). |
+
+The program picks the right player by itself, so the same steps work on every model.
+
+### Pi 4 and Pi 5
+
+Everything runs quickly. Photos at any size and 1080p videos in the usual formats (including most
+phone videos) play as they are. For **4K**, use **H.265/HEVC** videos: both decode H.265 in
+hardware, while 4K H.264 may stutter. There is no headphone jack on a Pi 5, so sound
+goes through the TV.
+
 ## Will my Pi 1 B+ work?
 
 **Yes, with the right setup.** The B+ is slow (single core, 512 MB), but it has a hardware video
@@ -17,16 +36,16 @@ and newer Raspberry Pi OS versions removed it. So on a B+:
 | **SD card** | 8 GB or more. |
 | **Power** | A good 5V 2A supply. |
 
-On a Pi 2, 3 or 4 the same steps work and everything is quicker. On a Pi 4/5 with the newest
-Raspberry Pi OS Lite, the installer uses `mpv` instead of `omxplayer` automatically.
+On a Pi 2 or 3 the same steps work and everything is quicker.
 
 Buster no longer gets security updates, so keep these display Pis on a trusted network
 (or off the network once set up).
 
 ## Set up a Pi
 
-1. On your computer, open **Raspberry Pi Imager**. Choose your Pi model, then
-   **Raspberry Pi OS (other) → Raspberry Pi OS (Legacy) Lite**. If Imager doesn't offer Buster for
+1. On your computer, open **Raspberry Pi Imager** and choose your Pi model.
+   - **Pi 4 or Pi 5:** choose **Raspberry Pi OS (other) → Raspberry Pi OS Lite (64-bit)**, then go to step 2.
+   - **Pi 1 B+, 2 or 3:** choose **Raspberry Pi OS (other) → Raspberry Pi OS (Legacy) Lite**. If Imager doesn't offer Buster for
    your model, download *raspios_oldstable_lite_armhf* (2023-05-03, Buster) from
    downloads.raspberrypi.com/raspios_oldstable_lite_armhf/images/ and pick **Use custom** in Imager.
 2. Under **Edit settings**: set a user name (`pi`) and password, Wi-Fi if needed, and on the Services
@@ -126,7 +145,7 @@ Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-disp
 | `MEDIA_DIR` | `/home/pi/media` | Folder to show |
 | `IMAGE_SECONDS` | `10` | Seconds per photo (videos play to the end) |
 | `SHUFFLE` | `no` | `yes` for random order |
-| `AUDIO` | `hdmi` | Video sound: `hdmi`, `local` (headphone jack), `both` |
+| `AUDIO` | `hdmi` | Video sound with omxplayer: `hdmi`, `local` (headphone jack), `both` |
 | `USE_USB` | `yes` | Show a plugged-in USB stick instead |
 | `USB_FOLDER` | `slideshow` | Folder on the stick (the whole stick if it isn't there) |
 | `NETWORK_SHARE` | *(empty)* | Network folder, e.g. `"//server/share/folder"`; empty = off |
@@ -134,10 +153,12 @@ Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-disp
 | `NETWORK_DOMAIN` | *(empty)* | Windows domain, if needed |
 | `NETWORK_OPTIONS` | *(empty)* | Extra mount options, e.g. `vers=2.0` for an old NAS |
 | `NETWORK_SYNC_MINUTES` | `2` | How often to check the share for changes |
+| `PLAYER` | `auto` | `auto`, or force `mpv` / `omxplayer` |
+| `MPV_OPTIONS` | *(empty)* | Extra mpv options, e.g. `"--drm-connector=HDMI-A-2"` for the second HDMI port, `"--video-rotate=90"` for a portrait screen |
 
 `/etc/av-display.conf` can only be read by root, since it may hold the share's password.
 
-## Converting videos for a B+
+## Converting videos for a B+ (a Pi 4/5 usually doesn't need this)
 
 Free **HandBrake** (handbrake.fr): preset **Fast 1080p30** (or **Fast 720p30**), format MP4. Or with ffmpeg:
 
@@ -158,7 +179,15 @@ mogrify -resize 1920x1080\> *.jpg
 - **Video plays as a black screen or not at all on a B+:** the OS is too new (no `omxplayer`), or the
   video isn't H.264. Check with `which omxplayer`.
 - **Photos take a long time to appear:** resize them to 1920×1080.
-- **No picture if the TV was off at power-on:** the installer sets `hdmi_force_hotplug=1`; if the
+- **Pi 4/5: black screen, but the log shows no errors:** the TV may be on the second HDMI port. Move the
+  cable to the port next to the power socket, or set `MPV_OPTIONS="--drm-connector=HDMI-A-2"`.
+- **Pi 4/5: "mpv closed right away" in the log:** run the same thing by hand to see why:
+  `sudo systemctl stop av-display` then `sudo mpv --vo=gpu --gpu-context=drm --fs /path/to/a/photo.jpg`
+  (press `q` to quit). If it says it can't use the GPU, try `MPV_OPTIONS="--vo=drm"`.
+- **Pi 4/5: no picture if the TV was off at power-on:** add
+  ` video=HDMI-A-1:1920x1080@60D` to the end of the single line in `/boot/firmware/cmdline.txt`
+  (on the same line, with a space before it), then reboot.
+- **Pi 1–3: no picture if the TV was off at power-on:** the installer sets `hdmi_force_hotplug=1`; if the
   picture is the wrong size, add `hdmi_group=1` and `hdmi_mode=16` (1080p) to `/boot/config.txt`.
 - **Get a login screen back:** `sudo systemctl stop av-display` (or SSH in), then
   `sudo systemctl disable av-display` to stop it starting at power-on.

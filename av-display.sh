@@ -1,10 +1,15 @@
 #!/bin/bash
 # AV Display: endless full-screen slideshow of photos and videos from a folder.
-# Made for Raspberry Pi (including the original Pi 1 B+) running Raspberry Pi OS Lite, no desktop.
+# Made for Raspberry Pi running Raspberry Pi OS Lite, no desktop. Two ways of playing:
 #
-#   Videos  -> omxplayer (uses the Pi's hardware video decoder, needed on a B+)
-#              falls back to mpv on systems without omxplayer
-#   Photos  -> fbi (draws straight to the screen, no desktop needed)
+#   Pi 1/2/3 on the older OS (Buster), where omxplayer is installed:
+#       videos -> omxplayer (the Pi's hardware video decoder, needed on a B+)
+#       photos -> fbi (draws straight to the screen)
+#   Pi 4/5 on the current OS (no omxplayer):
+#       photos and videos -> one mpv playing the whole list, so it goes from one to the
+#       next without the console showing in between
+#
+# PLAYER=auto (the default) picks by what is installed; PLAYER=mpv or PLAYER=omxplayer forces one.
 #
 # Settings come from /etc/av-display.conf (see av-display.conf). The folder is re-read every
 # time round, so files you add or delete show up on the next pass without restarting.
@@ -27,16 +32,20 @@ NETWORK_PASSWORD=
 NETWORK_DOMAIN=
 NETWORK_OPTIONS=
 NETWORK_SYNC_MINUTES=2
+PLAYER=auto
+MPV_OPTIONS=
 [ -f "$CONF" ] && . "$CONF"
 
 TTY=${AV_TTY:-/dev/tty1}
 USB_MOUNT=/mnt/av-display-usb
 IMAGE_EXT="jpg jpeg png gif bmp"
-VIDEO_EXT="mp4 m4v mov mkv avi h264 mpg mpeg"
+VIDEO_EXT="mp4 m4v mov mkv avi h264 mpg mpeg webm"
 NET_MOUNT=/mnt/av-display-share
 NET_COPY=/var/lib/av-display/network
 FBI_PID=
+MPV_PID=
 SYNC_PID=
+PLAYLIST=/run/av-display.m3u
 
 log() { echo "av-display: $*" >&2; }
 
@@ -90,15 +99,76 @@ play_video() {
         # -b: black background  --no-osd/--no-keys: nothing on screen, ignore the keyboard
         omxplayer -b --no-osd --no-keys --aspect-mode letterbox -o "$AUDIO" "$1" \
             </dev/null >/dev/null 2>&1
-    elif command -v mpv >/dev/null; then
-        mpv --really-quiet --fs --no-osc --osd-level=0 --vo=drm --hwdec=auto "$1" \
-            </dev/null >/dev/null 2>&1
     else
-        log "no video player installed (omxplayer or mpv); skipping $1"
+        log "omxplayer is not installed; skipping $1 (set PLAYER=auto or PLAYER=mpv)"
         sleep 1
     fi
     screen_setup
 }
+
+use_mpv() {
+    case "$PLAYER" in
+        mpv) return 0 ;;
+        omxplayer) return 1 ;;
+        *) ! command -v omxplayer >/dev/null && command -v mpv >/dev/null ;;
+    esac
+}
+
+stop_mpv() {
+    if [ -n "$MPV_PID" ]; then
+        kill "$MPV_PID" 2>/dev/null
+        wait "$MPV_PID" 2>/dev/null
+        MPV_PID=
+    fi
+    pkill -x mpv 2>/dev/null
+}
+
+start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PID)
+    printf '%s\n' "$@" >"$PLAYLIST"
+    local extra=() shuffle=()
+    [ -n "$MPV_OPTIONS" ] && read -ra extra <<<"$MPV_OPTIONS"
+    [ "$SHUFFLE" = yes ] && shuffle=(--shuffle)
+    local seconds=$IMAGE_SECONDS
+    # A single photo just stays up, instead of being reloaded every IMAGE_SECONDS.
+    [ $# -eq 1 ] && ! has_ext "$1" "$VIDEO_EXT" && seconds=inf
+    # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
+    # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
+    # the keyboard ignored. MPV_OPTIONS come last, so they can change any of these.
+    mpv --vo=gpu --gpu-context=drm --hwdec=auto --fs \
+        --image-display-duration="$seconds" --loop-playlist=inf "${shuffle[@]}" \
+        --osd-level=0 --no-osc --no-input-default-bindings --no-input-terminal \
+        --cursor-autohide=always --msg-level=all=error \
+        "${extra[@]}" --playlist="$PLAYLIST" </dev/null >/dev/null &
+    MPV_PID=$!
+}
+
+run_mpv() {
+    local folder files list running_list=
+    while true; do
+        folder=$(pick_folder)
+        mapfile -t files < <(list_media "$folder")
+        if [ ${#files[@]} -eq 0 ]; then
+            stop_mpv; running_list=
+            log "no photos or videos in $folder; checking again in 30 seconds"
+            sleep 30
+            continue
+        fi
+        # Names plus size and time, so a file replaced under the same name is picked up too.
+        list=$(stat -c '%n %s %Y' "${files[@]}" 2>/dev/null)
+        if [ "$list" != "$running_list" ] || ! kill -0 "$MPV_PID" 2>/dev/null; then
+            stop_mpv
+            screen_setup
+            start_mpv "${files[@]}"
+            running_list=$list
+            sleep 3
+            if ! kill -0 "$MPV_PID" 2>/dev/null; then
+                log "mpv closed right away (see the messages above); trying again in 30 seconds"
+            fi
+        fi
+        sleep 30
+    done
+}
+
 
 sync_network() {
     # One copy at a time (the slideshow's own loop and "av-display --sync" could overlap).
@@ -234,41 +304,45 @@ if [ -n "$NETWORK_SHARE" ]; then
     SYNC_PID=$!
 fi
 
-trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; stop_image; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
+trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
 screen_setup
 
-LOOP_LIST=   # the photo list the looping fbi is showing (photos-only folders)
+run_classic() {
+    LOOP_LIST=   # the photo list the looping fbi is showing (photos-only folders)
 
-while true; do
-    folder=$(pick_folder)
-    mapfile -t files < <(list_media "$folder")
-    if [ ${#files[@]} -eq 0 ]; then
-        stop_image; LOOP_LIST=
-        log "no photos or videos in $folder; checking again in 30 seconds"
-        sleep 30
-        continue
-    fi
-
-    has_video=no
-    for f in "${files[@]}"; do has_ext "$f" "$VIDEO_EXT" && has_video=yes && break; done
-
-    if [ $has_video = no ]; then
-        # Photos only: leave one fbi looping through them (no break at all, even with a single
-        # photo), and only restart it when the files change.
-        # Names plus size and time, so a photo replaced under the same name is shown too.
-        list=$(stat -c '%n %s %Y' "${files[@]}" 2>/dev/null)
-        if [ "$list" != "$LOOP_LIST" ] || ! kill -0 "$FBI_PID" 2>/dev/null; then
-            stop_image
-            if [ "$SHUFFLE" = yes ]; then start_fbi -u "${files[@]}"; else start_fbi "${files[@]}"; fi
-            LOOP_LIST=$list
+    while true; do
+        folder=$(pick_folder)
+        mapfile -t files < <(list_media "$folder")
+        if [ ${#files[@]} -eq 0 ]; then
+            stop_image; LOOP_LIST=
+            log "no photos or videos in $folder; checking again in 30 seconds"
+            sleep 30
+            continue
         fi
-        sleep 30
-        continue
-    fi
 
-    stop_image; LOOP_LIST=
-    if [ "$SHUFFLE" = yes ]; then
-        mapfile -t files < <(printf '%s\n' "${files[@]}" | shuf)
-    fi
-    play_list "${files[@]}"
-done
+        has_video=no
+        for f in "${files[@]}"; do has_ext "$f" "$VIDEO_EXT" && has_video=yes && break; done
+
+        if [ $has_video = no ]; then
+            # Photos only: leave one fbi looping through them (no break at all, even with a single
+            # photo), and only restart it when the files change.
+            # Names plus size and time, so a photo replaced under the same name is shown too.
+            list=$(stat -c '%n %s %Y' "${files[@]}" 2>/dev/null)
+            if [ "$list" != "$LOOP_LIST" ] || ! kill -0 "$FBI_PID" 2>/dev/null; then
+                stop_image
+                if [ "$SHUFFLE" = yes ]; then start_fbi -u "${files[@]}"; else start_fbi "${files[@]}"; fi
+                LOOP_LIST=$list
+            fi
+            sleep 30
+            continue
+        fi
+
+        stop_image; LOOP_LIST=
+        if [ "$SHUFFLE" = yes ]; then
+            mapfile -t files < <(printf '%s\n' "${files[@]}" | shuf)
+        fi
+        play_list "${files[@]}"
+    done
+}
+
+if use_mpv; then run_mpv; else run_classic; fi

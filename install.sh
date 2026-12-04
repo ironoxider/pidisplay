@@ -10,11 +10,17 @@ HOME_DIR=$(getent passwd "$USER_NAME" | cut -d: -f6)
 echo "== Installing programs"
 apt-get update
 apt-get install -y fbi cifs-utils rsync
-if apt-cache show omxplayer >/dev/null 2>&1; then
+MODEL=$(tr -d '\0' </proc/device-tree/model 2>/dev/null)
+case "$MODEL" in
+    *"Pi 4"*|*"Pi 5"*|*"Pi 400"*|*"Pi 500"*) NEW_PI=yes ;;
+    *) NEW_PI=no ;;
+esac
+if [ $NEW_PI = no ] && apt-cache show omxplayer >/dev/null 2>&1; then
     apt-get install -y omxplayer
 else
-    echo "omxplayer is not available on this OS version; installing mpv instead."
-    echo "(On a Pi 1 B+ use Raspberry Pi OS Legacy 'Buster' Lite for smooth video; see README.)"
+    # Pi 4/5, or an OS without omxplayer: mpv plays photos and videos.
+    echo "Using mpv for photos and videos${MODEL:+ ($MODEL)}."
+    [ $NEW_PI = no ] && echo "(On a Pi 1 B+ use Raspberry Pi OS Legacy 'Buster' Lite for smooth video; see README.)"
     apt-get install -y mpv
 fi
 
@@ -25,6 +31,11 @@ if [ -f /etc/av-display.conf ]; then
     if ! grep -q '^NETWORK_SHARE=' /etc/av-display.conf; then
         sed -n '/^# ---- Network folder/,$p' av-display.conf >>/etc/av-display.conf
         echo "Added the network folder settings to /etc/av-display.conf"
+    fi
+    if ! grep -q '^PLAYER=' /etc/av-display.conf; then
+        sed -n '/^# ---- Player/,/^# ---- Network/{/^# ---- Network/!p}' av-display.conf \
+            >>/etc/av-display.conf
+        echo "Added the player settings to /etc/av-display.conf"
     fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
@@ -41,7 +52,7 @@ chown "$USER_NAME": "$HOME_DIR/media"
 echo "== Pi settings for video"
 BOOT=/boot/config.txt
 [ -f /boot/firmware/config.txt ] && BOOT=/boot/firmware/config.txt
-if command -v omxplayer >/dev/null; then
+if [ $NEW_PI = no ] && command -v omxplayer >/dev/null; then
     # omxplayer needs video memory and the older graphics driver.
     grep -q '^gpu_mem=' "$BOOT" || echo 'gpu_mem=128' >>"$BOOT"
     sed -i 's/^dtoverlay=vc4-kms-v3d/#dtoverlay=vc4-kms-v3d/; s/^dtoverlay=vc4-fkms-v3d/#dtoverlay=vc4-fkms-v3d/' "$BOOT"
