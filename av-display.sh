@@ -17,7 +17,13 @@
 # What is shown, first match wins: a plugged-in USB stick, then the local copy of the network
 # folder (NETWORK_SHARE), then MEDIA_DIR.
 #
-#   sudo av-display --sync    copy the network folder now and show what happened (for testing)
+# Pi 4/5 only (mpv mode):
+#   - INFO_BAR: date, time and weather along the bottom of photos (infobar.lua, weather.py)
+#   - web pages as slides: a .url file in the folder (e.g. a link dragged out of a browser).
+#     Chromium takes a picture of the page every PAGE_MINUTES and it is shown like a photo.
+#
+#   sudo av-display --sync      copy the network folder now and show what happened (for testing)
+#   sudo av-display --weather   get the weather now and show it (for testing)
 
 CONF=/etc/av-display.conf
 MEDIA_DIR=/home/pi/media
@@ -34,16 +40,35 @@ NETWORK_OPTIONS=
 NETWORK_SYNC_MINUTES=2
 PLAYER=auto
 MPV_OPTIONS=
+INFO_BAR=yes
+INFO_BAR_POSITION=bottom
+CLOCK_24H=no
+WEATHER_ZIP=
+WEATHER_LAT=
+WEATHER_LON=
+WEATHER_UNITS=F
+WEATHER_MINUTES=15
+PAGE_MINUTES=5
+PAGE_ZOOM=1
 [ -f "$CONF" ] && . "$CONF"
 
 TTY=${AV_TTY:-/dev/tty1}
 USB_MOUNT=/mnt/av-display-usb
 IMAGE_EXT="jpg jpeg png gif bmp"
 VIDEO_EXT="mp4 m4v mov mkv avi h264 mpg mpeg webm"
+PAGE_EXT="url"
+LIB=${AV_LIB:-/usr/local/lib/av-display}
+STATE_DIR=/var/lib/av-display
+RUN_DIR=/run/av-display
+WEATHER_FILE=$RUN_DIR/weather.txt
+PAGES_DIR=$STATE_DIR/pages
+PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as root
+declare -A WARNED=()
 NET_MOUNT=/mnt/av-display-share
 NET_COPY=/var/lib/av-display/network
 FBI_PID=
 MPV_PID=
+WEATHER_PID=
 SYNC_PID=
 PLAYLIST=/run/av-display.m3u
 
@@ -131,43 +156,152 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local seconds=$IMAGE_SECONDS
     # A single photo just stays up, instead of being reloaded every IMAGE_SECONDS.
     [ $# -eq 1 ] && ! has_ext "$1" "$VIDEO_EXT" && seconds=inf
+    local bar=()
+    if [ "$INFO_BAR" = yes ] && [ -f "$LIB/infobar.lua" ]; then
+        bar=(--script="$LIB/infobar.lua"
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H")
+    fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
     # the keyboard ignored. MPV_OPTIONS come last, so they can change any of these.
     mpv --vo=gpu --gpu-context=drm --hwdec=auto --fs \
         --image-display-duration="$seconds" --loop-playlist=inf "${shuffle[@]}" \
         --osd-level=0 --no-osc --no-input-default-bindings --no-input-terminal \
-        --cursor-autohide=always --msg-level=all=error \
+        --cursor-autohide=always --msg-level=all=error "${bar[@]}" \
         "${extra[@]}" --playlist="$PLAYLIST" </dev/null >/dev/null &
     MPV_PID=$!
 }
 
+page_url() {   # the web address in a .url file: "URL=https://..." (Windows shortcut) or a bare line
+    tr -d '\r' <"$1" 2>/dev/null |
+        sed -n -E 's/^[[:space:]]*URL[[:space:]]*=[[:space:]]*//p; s/^[[:space:]]*(https?:\/\/)/\1/p' |
+        grep -m1 -E '^https?://[^[:space:]]+$'
+}
+
+page_snapshot() {   # page_snapshot URLFILE URL -> where its picture is kept
+    echo "$PAGES_DIR/$(printf '%s\n%s' "$1" "$2" | md5sum | cut -c1-16).png"
+}
+
+render_page() {   # render_page URL OUT.png   (takes a picture of the page with Chromium)
+    local browser tmp="$PAGES_DIR/.render.png" w h runas=() sandbox=()
+    browser=${AV_BROWSER:-$(command -v chromium || command -v chromium-browser)}
+    if [ -z "$browser" ]; then
+        log "web pages need Chromium; run the installer again (sudo ./install.sh)"
+        return 1
+    fi
+    if [ -n "$PAGE_USER" ]; then
+        if ! id "$PAGE_USER" >/dev/null 2>&1; then
+            log "user $PAGE_USER is missing; run the installer again (sudo ./install.sh)"
+            return 1
+        fi
+        # Its own home (the pages folder), since it can't write to root's.
+        runas=(runuser -u "$PAGE_USER" -- env HOME="$PAGES_DIR" XDG_CACHE_HOME="$PAGES_DIR/.cache"
+               XDG_CONFIG_HOME="$PAGES_DIR/.config")
+    elif [ "$(id -u)" -eq 0 ]; then
+        sandbox=(--no-sandbox)   # testing only: Chromium won't run as root otherwise
+    fi
+    # A smaller window at a larger zoom gives the same 1920x1080 picture with bigger text.
+    w=$(awk -v z="$PAGE_ZOOM" 'BEGIN { printf "%d", 1920 / z }')
+    h=$(awk -v z="$PAGE_ZOOM" 'BEGIN { printf "%d", 1080 / z }')
+    rm -f "$tmp"
+    # --virtual-time-budget: let the page finish loading (up to 15 s) before the picture.
+    nice -n 10 timeout 90 "${runas[@]}" "$browser" --headless=new "${sandbox[@]}" \
+        --no-first-run --disable-gpu --hide-scrollbars --mute-audio \
+        --user-data-dir="$PAGES_DIR/.profile" --window-size="$w,$h" \
+        --force-device-scale-factor="$PAGE_ZOOM" --virtual-time-budget=15000 \
+        --screenshot="$tmp" "$1" >/dev/null 2>&1
+    if [ -s "$tmp" ]; then
+        mv -f "$tmp" "$2"   # same name every time: mpv shows the new picture next time round
+    else
+        rm -f "$tmp"
+        log "could not load the web page $1"
+        return 1
+    fi
+}
+
+refresh_pages() {   # refresh_pages FILES...   re-take old or missing page pictures
+    local f url png
+    for f in "$@"; do
+        has_ext "$f" "$PAGE_EXT" || continue
+        url=$(page_url "$f")
+        if [ -z "$url" ]; then
+            [ -z "${WARNED[$f]}" ] && log "no web address (http:// or https://) in $f"
+            WARNED[$f]=1
+            continue
+        fi
+        png=$(page_snapshot "$f" "$url")
+        if [ ! -s "$png" ] || [ "$f" -nt "$png" ] || [ -n "$(find "$png" -mmin +"$PAGE_MINUTES" 2>/dev/null)" ]; then
+            render_page "$url" "$png"
+        fi
+    done
+    # Pictures of pages that were removed stop being refreshed; clear them out after a day.
+    find "$PAGES_DIR" -maxdepth 1 -name '*.png' -mmin +1440 -delete 2>/dev/null
+}
+
+update_weather() {
+    python3 -I "$LIB/weather.py" --zip "$WEATHER_ZIP" --lat "$WEATHER_LAT" --lon "$WEATHER_LON" \
+        --units "$WEATHER_UNITS" --out "$WEATHER_FILE" --cache "$STATE_DIR/weather-location.json"
+}
+
+weather_loop() {
+    while true; do
+        if update_weather >/dev/null; then
+            sleep $(( WEATHER_MINUTES * 60 ))
+        else
+            sleep 300   # try again sooner after a failure
+        fi
+    done
+}
+
 run_mpv() {
-    local folder files list running_list=
+    local folder files list running_list= items f url png
+    mkdir -p "$PAGES_DIR" "$RUN_DIR"
+    [ -n "$PAGE_USER" ] && chown "$PAGE_USER" "$PAGES_DIR" 2>/dev/null
+    if [ "$INFO_BAR" = yes ] && { [ -n "$WEATHER_ZIP" ] || [ -n "$WEATHER_LAT" ]; }; then
+        weather_loop &
+        WEATHER_PID=$!
+    fi
     while true; do
         folder=$(pick_folder)
         mapfile -t files < <(list_media "$folder")
         if [ ${#files[@]} -eq 0 ]; then
             stop_mpv; running_list=
-            log "no photos or videos in $folder; checking again in 30 seconds"
+            log "no photos, videos or web pages in $folder; checking again in 30 seconds"
             sleep 30
             continue
         fi
+        # Web pages are shown as their latest picture (once there is one).
+        items=()
+        for f in "${files[@]}"; do
+            if has_ext "$f" "$PAGE_EXT"; then
+                url=$(page_url "$f") || continue
+                png=$(page_snapshot "$f" "$url")
+                [ -s "$png" ] && items+=("$png")
+            else
+                items+=("$f")
+            fi
+        done
         # Names plus size and time, so a file replaced under the same name is picked up too.
-        list=$(stat -c '%n %s %Y' "${files[@]}" 2>/dev/null)
-        if [ "$list" != "$running_list" ] || ! kill -0 "$MPV_PID" 2>/dev/null; then
+        # (Not the page pictures' times: those change every few minutes, and mpv simply
+        # shows the new picture next time round.)
+        list=$(stat -c '%n %s %Y' "${files[@]}" 2>/dev/null; printf '%s\n' "${items[@]}")
+        if [ ${#items[@]} -eq 0 ]; then
+            stop_mpv; running_list=
+        elif [ "$list" != "$running_list" ] || ! kill -0 "$MPV_PID" 2>/dev/null; then
             stop_mpv
             screen_setup
-            start_mpv "${files[@]}"
+            start_mpv "${items[@]}"
             running_list=$list
             sleep 3
             if ! kill -0 "$MPV_PID" 2>/dev/null; then
                 log "mpv closed right away (see the messages above); trying again in 30 seconds"
             fi
         fi
-        sleep 30
+        refresh_pages "${files[@]}"   # mpv keeps playing meanwhile
+        if [ ${#items[@]} -eq 0 ]; then sleep 5; else sleep 30; fi
     done
 }
+
 
 
 sync_network() {
@@ -211,7 +345,7 @@ sync_network_now() {
     # video is never shown. --delete-excluded also clears out anything else that was copied
     # by an older version of this program.
     local filters=() ext pat ch c
-    for ext in $IMAGE_EXT $VIDEO_EXT; do   # jpg -> --include=*.[jJ][pP][gG] (any letter case)
+    for ext in $IMAGE_EXT $VIDEO_EXT $PAGE_EXT; do   # jpg -> --include=*.[jJ][pP][gG] (any letter case)
         pat=
         for (( c=0; c<${#ext}; c++ )); do
             ch=${ext:c:1}
@@ -274,7 +408,9 @@ pick_folder() {
 list_media() {
     local f
     find "$1" -type f ! -name '.*' 2>/dev/null | sort | while IFS= read -r f; do
-        if has_ext "$f" "$IMAGE_EXT" || has_ext "$f" "$VIDEO_EXT"; then echo "$f"; fi
+        if has_ext "$f" "$IMAGE_EXT" || has_ext "$f" "$VIDEO_EXT" || has_ext "$f" "$PAGE_EXT"; then
+            echo "$f"
+        fi
     done
 }
 
@@ -299,12 +435,21 @@ if [ "$1" = --sync ]; then
     exit
 fi
 
+if [ "$1" = --weather ]; then
+    if [ -z "$WEATHER_ZIP" ] && [ -z "$WEATHER_LAT" ]; then
+        echo "Set WEATHER_ZIP (or WEATHER_LAT and WEATHER_LON) in $CONF"; exit 1
+    fi
+    mkdir -p "$RUN_DIR" "$STATE_DIR"
+    update_weather
+    exit
+fi
+
 if [ -n "$NETWORK_SHARE" ]; then
     sync_loop &
     SYNC_PID=$!
 fi
 
-trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
+trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; [ -n "$WEATHER_PID" ] && kill "$WEATHER_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
 screen_setup
 
 run_classic() {
@@ -312,7 +457,8 @@ run_classic() {
 
     while true; do
         folder=$(pick_folder)
-        mapfile -t files < <(list_media "$folder")
+        # Web pages (.url) need a Pi 4/5; skip them here.
+        mapfile -t files < <(list_media "$folder" | grep -vi '\.url$')
         if [ ${#files[@]} -eq 0 ]; then
             stop_image; LOOP_LIST=
             log "no photos or videos in $folder; checking again in 30 seconds"

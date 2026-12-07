@@ -136,6 +136,37 @@ A plugged-in USB stick still takes priority over the network folder.
 To see each copy as it happens: `journalctl -u av-display -f` (Ctrl+C to stop watching). A line
 like `network folder checked: 2 copied, 1 deleted` appears whenever something changed.
 
+## Weather bar and web pages (Pi 4/5)
+
+On a Pi 4 or 5, photos get a strip along the bottom with the **date, time and weather**
+(*Monday, December 7   9:00 PM* on the left, *42°F Partly cloudy   High 48° Low 35°* on
+the right). It isn't shown on
+videos or web pages. The weather comes from Open-Meteo (free, no account) every 15 minutes for
+`WEATHER_ZIP`. If the Pi loses its internet connection, the weather disappears after 3 hours rather
+than showing an old forecast; the date and time stay.
+
+Test the weather right away with `sudo av-display --weather`.
+
+**Web pages** can be slides too. Put a `.url` file in the slideshow folder (USB stick, network
+folder or `/home/pi/media`), next to the photos:
+
+- **On Windows:** open the page in a browser and drag the little padlock next to the address into
+  the folder. That makes a `.url` shortcut. Rename it to set its place in the order (e.g.
+  `03-lunch-menu.url`).
+- **Or by hand:** a text file named `something.url` with the address on one line:
+  `https://www.example.com/menu`
+
+The Pi takes a picture of the page every `PAGE_MINUTES` (5) and shows it like a photo, so it's
+up to date within a few minutes but doesn't move (no animations or scrolling). Things to know:
+
+- Only public pages work. Anything that needs a login shows the login page instead. Google Slides
+  and Docs work if published (*File → Share → Publish to web*) and you use that link.
+- The picture is the top 1920×1080 of the page. If the text is too small on the TV, set
+  `PAGE_ZOOM=1.5` (or `2`).
+- A new or changed `.url` file shows up within a minute or so; the first picture takes a few seconds.
+
+The B+ and other Pi 1–3 boards skip `.url` files and show no bar: they're too slow for this.
+
 ## Settings
 
 Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-display`:
@@ -154,6 +185,15 @@ Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-disp
 | `NETWORK_OPTIONS` | *(empty)* | Extra mount options, e.g. `vers=2.0` for an old NAS |
 | `NETWORK_SYNC_MINUTES` | `2` | How often to check the share for changes |
 | `PLAYER` | `auto` | `auto`, or force `mpv` / `omxplayer` |
+| `INFO_BAR` | `yes` | Date/time/weather strip on photos (Pi 4/5) |
+| `INFO_BAR_POSITION` | `bottom` | `bottom` or `top` |
+| `CLOCK_24H` | `no` | `yes` for 14:30 instead of 2:30 PM |
+| `WEATHER_ZIP` | `07030` | US ZIP code for the weather; empty = no weather |
+| `WEATHER_LAT`, `WEATHER_LON` | *(empty)* | Location instead of a ZIP (outside the US) |
+| `WEATHER_UNITS` | `F` | `F` or `C` |
+| `WEATHER_MINUTES` | `15` | How often to update the weather |
+| `PAGE_MINUTES` | `5` | How often to retake pictures of web pages |
+| `PAGE_ZOOM` | `1` | Make web page text bigger, e.g. `1.5` |
 | `MPV_OPTIONS` | *(empty)* | Extra mpv options, e.g. `"--drm-connector=HDMI-A-2"` for the second HDMI port, `"--video-rotate=90"` for a portrait screen |
 
 `/etc/av-display.conf` can only be read by root, since it may hold the share's password.
@@ -189,6 +229,11 @@ mogrify -resize 1920x1080\> *.jpg
   (on the same line, with a space before it), then reboot.
 - **Pi 1–3: no picture if the TV was off at power-on:** the installer sets `hdmi_force_hotplug=1`; if the
   picture is the wrong size, add `hdmi_group=1` and `hdmi_mode=16` (1080p) to `/boot/config.txt`.
+- **No weather in the bar:** run `sudo av-display --weather`. It shows the weather, or why not
+  (usually no internet connection, or a ZIP code it can't find: then set `WEATHER_LAT`/`WEATHER_LON`).
+- **A web page doesn't appear:** `journalctl -u av-display -n 40` says why ("no web address in ...",
+  "could not load the web page ..."). Open the address on a computer that isn't signed in to check
+  it's public.
 - **Get a login screen back:** `sudo systemctl stop av-display` (or SSH in), then
   `sudo systemctl disable av-display` to stop it starting at power-on.
 
@@ -197,4 +242,6 @@ mogrify -resize 1920x1080\> *.jpg
 - `av-display.sh`: the slideshow (installed as `/usr/local/bin/av-display`)
 - `av-display.conf`: settings (installed as `/etc/av-display.conf`)
 - `av-display.service`: starts it at power-on on the TV screen
+- `infobar.lua`: the date/time/weather strip (installed in `/usr/local/lib/av-display/`)
+- `weather.py`: gets the weather for the strip (installed in `/usr/local/lib/av-display/`)
 - `install.sh`: installs all of the above and the Pi settings

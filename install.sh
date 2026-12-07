@@ -23,9 +23,20 @@ else
     [ $NEW_PI = no ] && echo "(On a Pi 1 B+ use Raspberry Pi OS Legacy 'Buster' Lite for smooth video; see README.)"
     apt-get install -y mpv
 fi
+if [ $NEW_PI = yes ]; then
+    # Info bar (weather) and web pages: fonts, Python, and Chromium to take pictures of pages.
+    apt-get install -y fonts-dejavu-core python3
+    apt-get install -y chromium || apt-get install -y chromium-browser || \
+        echo "Could not install Chromium: web pages (.url files) won't be shown."
+    # Chromium runs as this user, never as root.
+    id avdisplay >/dev/null 2>&1 || \
+        useradd --system --home-dir /var/lib/av-display --no-create-home --shell /usr/sbin/nologin avdisplay
+fi
 
 echo "== Installing AV Display"
 install -m 755 av-display.sh /usr/local/bin/av-display
+install -d /usr/local/lib/av-display /var/lib/av-display
+install -m 644 infobar.lua weather.py /usr/local/lib/av-display/
 if [ -f /etc/av-display.conf ]; then
     echo "Keeping your existing /etc/av-display.conf"
     if ! grep -q '^NETWORK_SHARE=' /etc/av-display.conf; then
@@ -33,9 +44,14 @@ if [ -f /etc/av-display.conf ]; then
         echo "Added the network folder settings to /etc/av-display.conf"
     fi
     if ! grep -q '^PLAYER=' /etc/av-display.conf; then
-        sed -n '/^# ---- Player/,/^# ---- Network/{/^# ---- Network/!p}' av-display.conf \
+        sed -n '/^# ---- Player/,/^# ---- Info bar/{/^# ---- Info bar/!p}' av-display.conf \
             >>/etc/av-display.conf
         echo "Added the player settings to /etc/av-display.conf"
+    fi
+    if ! grep -q '^INFO_BAR=' /etc/av-display.conf; then
+        sed -n '/^# ---- Info bar/,/^# ---- Network/{/^# ---- Network/!p}' av-display.conf \
+            >>/etc/av-display.conf
+        echo "Added the info bar, weather and web page settings to /etc/av-display.conf"
     fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
