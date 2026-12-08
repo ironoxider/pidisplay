@@ -5,7 +5,7 @@
 #   Pi 1/2/3 on the older OS (Buster), where omxplayer is installed:
 #       videos -> omxplayer (the Pi's hardware video decoder, needed on a B+)
 #       photos -> fbi (draws straight to the screen)
-#   Pi 4/5 on the current OS (no omxplayer):
+#   Pi 3 B+, 4, 5 on the current OS (no omxplayer):
 #       photos and videos -> one mpv playing the whole list, so it goes from one to the
 #       next without the console showing in between
 #
@@ -17,7 +17,7 @@
 # What is shown, first match wins: a plugged-in USB stick, then the local copy of the network
 # folder (NETWORK_SHARE), then MEDIA_DIR.
 #
-# Pi 4/5 only (mpv mode):
+# mpv mode only (Pi 3 B+, 4, 5 on the current OS):
 #   - INFO_BAR: date, time and weather along the bottom of photos (infobar.lua, weather.py)
 #   - web pages as slides: a .url file in the folder (e.g. a link dragged out of a browser).
 #     Chromium takes a picture of the page every PAGE_MINUTES and it is shown like a photo.
@@ -164,7 +164,12 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
     # the keyboard ignored. MPV_OPTIONS come last, so they can change any of these.
-    mpv --vo=gpu --gpu-context=drm --hwdec=auto --fs \
+    # A Pi 2/3 has an H.264 decoder that mpv only uses when asked (through V4L2).
+    local hwdec=auto
+    case "$(tr -d '\0' </proc/device-tree/model 2>/dev/null)" in
+        *"Pi 2"*|*"Pi 3"*|*"Zero 2"*) hwdec=v4l2m2m-copy,auto ;;
+    esac
+    mpv --vo=gpu --gpu-context=drm --hwdec="$hwdec" --fs \
         --image-display-duration="$seconds" --loop-playlist=inf "${shuffle[@]}" \
         --osd-level=0 --no-osc --no-input-default-bindings --no-input-terminal \
         --cursor-autohide=always --msg-level=all=error "${bar[@]}" \

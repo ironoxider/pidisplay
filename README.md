@@ -5,15 +5,24 @@ A Raspberry Pi that turns on with the TV and plays an endless full-screen slides
 
 ## Which Pi?
 
-| | Pi 1 B+, 2, 3 | Pi 4, Pi 5 |
-|---|---|---|
-| **OS** | Raspberry Pi OS (Legacy) Lite, **Buster**, 32-bit | Raspberry Pi OS **Lite (64-bit)**, the current one |
-| **Plays with** | `omxplayer` (videos) + `fbi` (photos) | `mpv` (photos and videos, one smooth playlist) |
-| **Videos** | H.264 .mp4, up to 1080p30 | H.264 up to 1080p60; **H.265 (HEVC) up to 4K** |
-| **Power** | 5V 2A | Official supply: 15W USB-C (Pi 4), **27W USB-C (Pi 5)** |
-| **HDMI cable** | Full-size HDMI | **Micro-HDMI** to HDMI. Use the port next to the USB-C power socket (HDMI 0). |
+| | Pi 1 B+ (and Pi 2/3 if you want it simple) | Pi 3 B+ (and Pi 2/3) | Pi 4, Pi 5 |
+|---|---|---|---|
+| **OS** | Raspberry Pi OS (Legacy) Lite, **Buster** | Raspberry Pi OS **Lite**, the current one | Raspberry Pi OS **Lite (64-bit)**, the current one |
+| **Plays with** | `omxplayer` + `fbi` | `mpv`, one smooth playlist | `mpv`, one smooth playlist |
+| **Weather bar, web pages** | No | **Yes** (pages update a little slower) | Yes |
+| **Videos** | H.264 .mp4, up to 1080p30 | H.264 .mp4, up to 1080p30 | H.264 up to 1080p60; **H.265 (HEVC) up to 4K** |
+| **Power** | 5V 2A micro-USB | 5V 2.5A micro-USB | 15W USB-C (Pi 4), **27W USB-C (Pi 5)** |
+| **HDMI cable** | Full-size HDMI | Full-size HDMI | **Micro-HDMI** to HDMI, port next to the power socket |
 
 The program picks the right player by itself, so the same steps work on every model.
+
+### Pi 3 B+
+
+Use the **current** Raspberry Pi OS Lite to get the weather bar and web pages. Videos use the Pi 3's
+H.264 decoder, so keep them to H.264 .mp4 at 1080p30 or less (convert others, see below). Taking a
+picture of a web page takes the Pi 3 a while; if videos stutter while that happens, set
+`PAGE_MINUTES=15`. If you'd rather keep a Pi 3 as simple and light as a B+ (no bar, no pages),
+use Buster as for the B+.
 
 ### Pi 4 and Pi 5
 
@@ -44,8 +53,8 @@ Buster no longer gets security updates, so keep these display Pis on a trusted n
 ## Set up a Pi
 
 1. On your computer, open **Raspberry Pi Imager** and choose your Pi model.
-   - **Pi 4 or Pi 5:** choose **Raspberry Pi OS (other) → Raspberry Pi OS Lite (64-bit)**, then go to step 2.
-   - **Pi 1 B+, 2 or 3:** choose **Raspberry Pi OS (other) → Raspberry Pi OS (Legacy) Lite**. If Imager doesn't offer Buster for
+   - **Pi 3 B+, Pi 4 or Pi 5:** choose **Raspberry Pi OS (other) → Raspberry Pi OS Lite (64-bit)**, then go to step 2.
+   - **Pi 1 B+** (or a Pi 2/3 you want to keep simple): choose **Raspberry Pi OS (other) → Raspberry Pi OS (Legacy) Lite**. If Imager doesn't offer Buster for
    your model, download *raspios_oldstable_lite_armhf* (2023-05-03, Buster) from
    downloads.raspberrypi.com/raspios_oldstable_lite_armhf/images/ and pick **Use custom** in Imager.
 2. Under **Edit settings**: set a user name (`pi`) and password, Wi-Fi if needed, and on the Services
@@ -136,9 +145,9 @@ A plugged-in USB stick still takes priority over the network folder.
 To see each copy as it happens: `journalctl -u av-display -f` (Ctrl+C to stop watching). A line
 like `network folder checked: 2 copied, 1 deleted` appears whenever something changed.
 
-## Weather bar and web pages (Pi 4/5)
+## Weather bar and web pages (Pi 3 B+, 4, 5)
 
-On a Pi 4 or 5, photos get a strip along the bottom with the **date, time and weather**
+On a Pi 3 B+, 4 or 5 running the current OS, photos get a strip along the bottom with the **date, time and weather**
 (*Monday, December 7   9:00 PM* on the left, *42°F Partly cloudy   High 48° Low 35°* on
 the right). It isn't shown on
 videos or web pages. The weather comes from Open-Meteo (free, no account) every 15 minutes for
@@ -165,7 +174,8 @@ up to date within a few minutes but doesn't move (no animations or scrolling). T
   `PAGE_ZOOM=1.5` (or `2`).
 - A new or changed `.url` file shows up within a minute or so; the first picture takes a few seconds.
 
-The B+ and other Pi 1–3 boards skip `.url` files and show no bar: they're too slow for this.
+On Buster (the Pi 1 B+ setup) `.url` files are skipped and there is no bar: that needs the current OS
+and at least a Pi 3.
 
 ## Settings
 

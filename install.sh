@@ -16,18 +16,27 @@ case "$MODEL" in
     *) NEW_PI=no ;;
 esac
 if [ $NEW_PI = no ] && apt-cache show omxplayer >/dev/null 2>&1; then
+    # Older OS (Buster) on a Pi 1/2/3: omxplayer + fbi. No info bar or web pages.
     apt-get install -y omxplayer
+    MPV_MODE=no
 else
-    # Pi 4/5, or an OS without omxplayer: mpv plays photos and videos.
+    # Pi 4/5, or a Pi 2/3 on the current OS: mpv plays photos and videos, with the info bar
+    # and web pages.
     echo "Using mpv for photos and videos${MODEL:+ ($MODEL)}."
-    [ $NEW_PI = no ] && echo "(On a Pi 1 B+ use Raspberry Pi OS Legacy 'Buster' Lite for smooth video; see README.)"
     apt-get install -y mpv
+    MPV_MODE=yes
 fi
-if [ $NEW_PI = yes ]; then
+if [ $MPV_MODE = yes ]; then
     # Info bar (weather) and web pages: fonts, Python, and Chromium to take pictures of pages.
     apt-get install -y fonts-dejavu-core python3
-    apt-get install -y chromium || apt-get install -y chromium-browser || \
-        echo "Could not install Chromium: web pages (.url files) won't be shown."
+    if [ "$(uname -m)" = armv6l ]; then
+        # Pi 1 / Zero: Chromium doesn't support these, and video is slow on this OS.
+        echo "This Pi is too old for web pages, and for smooth video on this OS version:"
+        echo "for a Pi 1 B+ use Raspberry Pi OS Legacy 'Buster' Lite instead (see README)."
+    else
+        apt-get install -y chromium || apt-get install -y chromium-browser || \
+            echo "Could not install Chromium: web pages (.url files) won't be shown."
+    fi
     # Chromium runs as this user, never as root.
     id avdisplay >/dev/null 2>&1 || \
         useradd --system --home-dir /var/lib/av-display --no-create-home --shell /usr/sbin/nologin avdisplay
