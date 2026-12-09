@@ -5,6 +5,9 @@ Writes two lines to --out: the time it was fetched (seconds since 1970) and the 
 bar, e.g. "42°F  Partly cloudy   High 48°  Low 35°". The bar hides the weather if the file is
 more than 3 hours old, so a lost connection never leaves an old forecast on screen.
 
+With --json-out it also writes the details for the dashboard: current conditions, the next
+24 hours and the next 5 days.
+
 The ZIP code is turned into a location once and remembered in --cache. Outside the US, or if
 the lookup fails, give --lat and --lon instead.
 
@@ -12,6 +15,7 @@ the lookup fails, give --lat and --lon instead.
 """
 
 import argparse
+import datetime as dt
 import json
 import os
 import sys
@@ -84,6 +88,45 @@ def weather_text(data, units):
     return text
 
 
+def hour_label(iso):
+    h = dt.datetime.fromisoformat(iso).hour
+    return f"{(h - 1) % 12 + 1} {'AM' if h < 12 else 'PM'}"
+
+
+def details(data, units):
+    """The dashboard's weather: now, the next 24 hours, the next 5 days."""
+    cur, hourly, daily = data["current"], data.get("hourly", {}), data.get("daily", {})
+    this_hour = cur["time"][:13]   # "2026-12-09T14"
+    hours = []
+    for i, t in enumerate(hourly.get("time", [])):
+        if t[:13] >= this_hour and len(hours) < 24:
+            hours.append({"label": hour_label(t), "temp": hourly["temperature_2m"][i],
+                          "code": hourly["weather_code"][i],
+                          "pop": (hourly.get("precipitation_probability") or [None] * (i + 1))[i],
+                          "is_day": (hourly.get("is_day") or [1] * (i + 1))[i]})
+    days = []
+    for i, d in enumerate(daily.get("time", [])):
+        days.append({"label": "Today" if i == 0 else dt.date.fromisoformat(d).strftime("%a"),
+                     "code": daily["weather_code"][i], "hi": daily["temperature_2m_max"][i],
+                     "lo": daily["temperature_2m_min"][i],
+                     "pop": (daily.get("precipitation_probability_max") or [None] * (i + 1))[i]})
+    return {
+        "fetched": int(time.time()), "units": units, "wind_units": "mph" if units == "F" else "km/h",
+        "current": {"temp": cur["temperature_2m"], "feels": cur.get("apparent_temperature"),
+                    "code": cur.get("weather_code"), "desc": CODES.get(int(cur.get("weather_code", -1)), ""),
+                    "wind": cur.get("wind_speed_10m"), "is_day": cur.get("is_day", 1)},
+        "hourly": hours, "daily": days,
+    }
+
+
+def write_atomic(path, text):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)   # readers never see a half-written file
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--zip", default="")
@@ -91,24 +134,25 @@ def main(argv=None):
     p.add_argument("--lon", default="")
     p.add_argument("--units", default="F", type=str.upper, choices=["F", "C"])
     p.add_argument("--out", required=True)
+    p.add_argument("--json-out", default="", help="also write details for the dashboard here")
     p.add_argument("--cache", default="/var/lib/av-display/weather-location.json")
     args = p.parse_args(argv)
 
     lat, lon = location(args)
     q = urllib.parse.urlencode({
         "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}",
-        "current": "temperature_2m,weather_code",
-        "daily": "temperature_2m_max,temperature_2m_min",
+        "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day",
+        "hourly": "temperature_2m,weather_code,precipitation_probability,is_day",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
         "temperature_unit": "fahrenheit" if args.units == "F" else "celsius",
-        "timezone": "auto", "forecast_days": 1,
+        "wind_speed_unit": "mph" if args.units == "F" else "kmh",
+        "timezone": "auto", "forecast_days": 5,
     })
-    text = weather_text(get_json("https://api.open-meteo.com/v1/forecast?" + q), args.units)
-
-    os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    tmp = args.out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(f"{int(time.time())}\n{text}\n")
-    os.replace(tmp, args.out)   # the bar never reads a half-written file
+    data = get_json("https://api.open-meteo.com/v1/forecast?" + q)
+    text = weather_text(data, args.units)
+    write_atomic(args.out, f"{int(time.time())}\n{text}\n")
+    if args.json_out:
+        write_atomic(args.json_out, json.dumps(details(data, args.units)))
     print(text)
 
 

@@ -177,6 +177,92 @@ up to date within a few minutes but doesn't move (no animations or scrolling). T
 On Buster (the Pi 1 B+ setup) `.url` files are skipped and there is no bar: that needs the current OS
 and at least a Pi 3.
 
+## Dashboard: today's schedule and weather (Pi 3 B+, 4, 5)
+
+A "Today" slide for the big screen, rebuilt every 20 seconds:
+
+- **Header:** school name, date and a live clock.
+- **Now:** the current period and when the next one starts.
+- **During a period:** the music lessons (and clubs) in that period.
+- **Between periods:** the next period's lessons, and the slideshow pauses, so only the dashboard is
+  shown until the bell (`DASHBOARD_BETWEEN_PERIODS`).
+- **Before school:** the whole day. **After school:** tomorrow's lessons and tonight's events.
+  **Weekends and "No School" days:** when school is back and what's coming up.
+- **Today:** the day's events, assemblies, clubs and games, in time order. Finished ones drop off.
+- **Weather:** now, the next hours and 5 days, for `WEATHER_ZIP`.
+
+The rest of the time it is shown first and then after every `DASHBOARD_EVERY` photos/videos. With
+`DASHBOARD_SHEETS` empty it still works, as a clock and weather screen.
+
+### The schedule sheet
+
+Make one Google Sheet (or several, e.g. one the music department keeps and one the office keeps)
+with tabs named **Bells**, **Lessons**, **Clubs**, **Sports**, **Events**. Any you don't need can be
+left out. The easiest start: upload `dashboard-template.xlsx` to Google Drive and open it with
+Google Sheets (File > Save as Google Sheets). It is filled in with examples to replace.
+
+The first row of each tab holds the column names. Their order doesn't matter, and similar names
+work (`Student`/`Name`, `Room`/`Location`, ...):
+
+| Tab | Columns | Notes |
+|---|---|---|
+| Bells | Period, Start, End | The same every day. `Lunch`, `Advisory` etc. can be periods too |
+| Lessons | Day, Period, Student, Instrument, Teacher, Room | Day: `Wed`, `Mon/Wed`, `MWF`, `TR`, `Daily`, or a date |
+| Clubs | Day, Period *or* Time, Club, Room, Advisor | Time can be `3:00` or `3:00-4:30` |
+| Sports | Date, Time, Team, Opponent, Location | Opponent `@ St. Mark's` for away games |
+| Events | Date, Start, End, Event, Location | No time = all day. An event called "No School ..." makes it a day off |
+
+Times work as `9:40 AM`, `9:40` or `13:45` (1:00 to 6:59 with no AM/PM is taken as PM). Dates as
+`12/9/2026`, `12/9` or `Dec 9`. Students are shown as "Maya R." (`DASHBOARD_NAMES`), and
+"Okafor, Ada" is turned round. Changes in the sheet show up within `DASHBOARD_FETCH_MINUTES`.
+If the network or Google is down, the last copy is used.
+
+### Letting the Pi read the sheet (once)
+
+The Pi reads the sheet with a Google "service account": a robot account that can only see sheets
+shared with it. No one's password is stored on the Pi.
+
+1. Go to <https://console.cloud.google.com/>, signed in with your school Google account, and create
+   a project (e.g. "AV Display").
+2. **APIs & Services > Library**: search for **Google Sheets API** and click **Enable**.
+3. **APIs & Services > Credentials > Create credentials > Service account**. Give it a name
+   (e.g. "av-display"), and click **Done** (no roles needed).
+4. Click the new service account, then **Keys > Add key > Create new key > JSON**. A `.json` file
+   downloads. Note the account's email (like `av-display@your-project.iam.gserviceaccount.com`).
+5. Copy the file to the Pi (e.g. with a USB stick) and put it in place:
+
+   ```bash
+   sudo cp av-display-key.json /etc/av-display-google.json
+   ```
+
+   ```bash
+   sudo chmod 600 /etc/av-display-google.json
+   ```
+
+6. In the Google Sheet, click **Share**, paste the service account's email, choose **Viewer**,
+   untick "Notify", and share. (If Google Workspace says it can't share outside the school, a
+   Workspace admin has to allow sharing with that address, or put the project in the school's
+   Google Cloud organization.)
+7. Copy the sheet's link from the browser into `/etc/av-display.conf`:
+
+   ```
+   DASHBOARD_SHEETS="https://docs.google.com/spreadsheets/d/1AbC...xyz/edit"
+   ```
+
+   Several sheets: put them all inside the quotes, separated by spaces.
+8. Check it, then restart:
+
+   ```bash
+   sudo av-display --dashboard
+   ```
+
+   ```bash
+   sudo systemctl restart av-display
+   ```
+
+`sudo av-display --dashboard` lists the tabs and rows it found, or says what is wrong
+(e.g. "is it shared with av-display@...?").
+
 ## Settings
 
 Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-display`:
@@ -204,6 +290,14 @@ Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-disp
 | `WEATHER_MINUTES` | `15` | How often to update the weather |
 | `PAGE_MINUTES` | `5` | How often to retake pictures of web pages |
 | `PAGE_ZOOM` | `1` | Make web page text bigger, e.g. `1.5` |
+| `DASHBOARD` | `yes` | The "Today" dashboard slide (Pi 3 B+, 4, 5) |
+| `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
+| `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |
+| `GOOGLE_KEY_FILE` | `/etc/av-display-google.json` | Service account key for reading the sheets |
+| `DASHBOARD_EVERY` | `4` | Show the dashboard after every this many photos/videos |
+| `DASHBOARD_BETWEEN_PERIODS` | `yes` | Only the dashboard during passing time |
+| `DASHBOARD_NAMES` | `initial` | Students as `initial` (Maya R.), `first` (Maya) or `full` |
+| `DASHBOARD_FETCH_MINUTES` | `5` | How often the sheets are read |
 | `MPV_OPTIONS` | *(empty)* | Extra mpv options, e.g. `"--drm-connector=HDMI-A-2"` for the second HDMI port, `"--video-rotate=90"` for a portrait screen |
 
 `/etc/av-display.conf` can only be read by root, since it may hold the share's password.
@@ -253,5 +347,8 @@ mogrify -resize 1920x1080\> *.jpg
 - `av-display.conf`: settings (installed as `/etc/av-display.conf`)
 - `av-display.service`: starts it at power-on on the TV screen
 - `infobar.lua`: the date/time/weather strip (installed in `/usr/local/lib/av-display/`)
-- `weather.py`: gets the weather for the strip (installed in `/usr/local/lib/av-display/`)
+- `weather.py`: gets the weather for the strip and the dashboard (installed in `/usr/local/lib/av-display/`)
+- `dashboard.py`: builds the dashboard from the sheets (installed in `/usr/local/lib/av-display/`)
+- `dashboard-template.xlsx`: a starter schedule to upload to Google Sheets
+- `dashboard-sample/`: the same examples as `.csv` files
 - `install.sh`: installs all of the above and the Pi settings

@@ -29,6 +29,9 @@ fi
 if [ $MPV_MODE = yes ]; then
     # Info bar (weather) and web pages: fonts, Python, and Chromium to take pictures of pages.
     apt-get install -y fonts-dejavu-core python3
+    # Dashboard: reading Google Sheets.
+    apt-get install -y python3-google-auth python3-requests || \
+        echo "Could not install the Google modules: the dashboard can't read Google Sheets."
     if [ "$(uname -m)" = armv6l ]; then
         # Pi 1 / Zero: Chromium doesn't support these, and video is slow on this OS.
         echo "This Pi is too old for web pages, and for smooth video on this OS version:"
@@ -45,7 +48,7 @@ fi
 echo "== Installing AV Display"
 install -m 755 av-display.sh /usr/local/bin/av-display
 install -d /usr/local/lib/av-display /var/lib/av-display
-install -m 644 infobar.lua weather.py /usr/local/lib/av-display/
+install -m 644 infobar.lua weather.py dashboard.py /usr/local/lib/av-display/
 if [ -f /etc/av-display.conf ]; then
     echo "Keeping your existing /etc/av-display.conf"
     if ! grep -q '^NETWORK_SHARE=' /etc/av-display.conf; then
@@ -58,9 +61,14 @@ if [ -f /etc/av-display.conf ]; then
         echo "Added the player settings to /etc/av-display.conf"
     fi
     if ! grep -q '^INFO_BAR=' /etc/av-display.conf; then
-        sed -n '/^# ---- Info bar/,/^# ---- Network/{/^# ---- Network/!p}' av-display.conf \
+        sed -n '/^# ---- Info bar/,/^# ---- Dashboard/{/^# ---- Dashboard/!p}' av-display.conf \
             >>/etc/av-display.conf
         echo "Added the info bar, weather and web page settings to /etc/av-display.conf"
+    fi
+    if ! grep -q '^DASHBOARD=' /etc/av-display.conf; then
+        sed -n '/^# ---- Dashboard/,/^# ---- Network/{/^# ---- Network/!p}' av-display.conf \
+            >>/etc/av-display.conf
+        echo "Added the dashboard settings to /etc/av-display.conf"
     fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
@@ -71,6 +79,7 @@ else
 fi
 # Root-only: it can hold the network folder password.
 chmod 600 /etc/av-display.conf
+[ -f /etc/av-display-google.json ] && chmod 600 /etc/av-display-google.json
 mkdir -p "$HOME_DIR/media"
 chown "$USER_NAME": "$HOME_DIR/media"
 

@@ -1,0 +1,753 @@
+#!/usr/bin/env python3
+"""AV Display "Today" dashboard: what is happening now, from Google Sheets, plus the weather.
+
+Reads tabs from one or more Google Sheets (or, for testing, folders of .csv files). A tab is
+recognised by its name, so any sheet can hold any of them:
+
+  Bells    Period | Start | End                       the daily bell schedule
+  Lessons  Day | Period (or Time) | Student | Instrument | Teacher | Room
+  Clubs    Day | Period (or Time) | Club | Room | Advisor
+  Sports   Date | Time | Team | Opponent | Location
+  Events   Date | Start | End | Event | Location     assemblies, picture day, "No school", ...
+
+Day/Date can be a date (12/9/2026, 2026-12-09, Dec 9) or weekdays (Mon, Tue/Thu, MWF,
+Daily). Times like 10:05, 10:05 AM, 3pm, 3:00-4:30 are fine; a time from 1:00 to 6:59 with
+no AM/PM is taken as afternoon.
+
+  dashboard.py build ...   write the dashboard page; prints "changed" when it is different
+  dashboard.py check ...   fetch now and print what was found (for testing)
+
+The page is turned into a picture by av-display (Chromium) and shown as a slide. It also writes
+"exclusive" or "rotate" to --mode-file: exclusive between periods, when the slideshow shows
+only the dashboard.
+"""
+
+import argparse
+import csv
+import datetime as dt
+import html
+import json
+import os
+import re
+import sys
+import time
+
+SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
+
+# Tab name -> kind (first match wins).
+KINDS = [
+    ("bells", ("bell",)),
+    ("lessons", ("lesson", "music")),
+    ("clubs", ("club", "activit")),
+    ("sports", ("sport", "athlet", "game")),
+    ("events", ("event", "assembl", "happening", "calendar")),
+]
+
+# Column headings -> field (exact match first, then "contains").
+COLUMNS = [
+    ("day", ("day", "days", "date", "dates", "when")),
+    ("period", ("period", "block")),
+    ("start", ("start", "time", "from", "begins", "start time", "times")),
+    ("end", ("end", "until", "to", "ends", "end time")),
+    ("name", ("student", "name", "club", "team", "event", "activity", "title", "what")),
+    ("detail", ("instrument", "opponent", "vs", "details", "detail", "notes", "description")),
+    ("who", ("teacher", "advisor", "coach", "instructor", "leader")),
+    ("place", ("room", "location", "where", "place", "venue", "home/away")),
+]
+
+WEEKDAYS = {
+    "mon": 0, "monday": 0, "m": 0,
+    "tue": 1, "tues": 1, "tuesday": 1, "tu": 1, "t": 1,
+    "wed": 2, "weds": 2, "wednesday": 2, "w": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3, "th": 3, "r": 3,
+    "fri": 4, "friday": 4, "f": 4,
+    "sat": 5, "saturday": 5, "sa": 5,
+    "sun": 6, "sunday": 6, "su": 6,
+}
+EVERY_SCHOOL_DAY = {"", "daily", "every day", "everyday", "all", "weekdays", "each day", "school days"}
+DATE_FORMATS = ["%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%B %d, %Y", "%b %d, %Y", "%B %d %Y", "%b %d %Y",
+                "%d %B %Y", "%d %b %Y"]
+SHORT_DATE_FORMATS = ["%m/%d", "%B %d", "%b %d", "%d %B", "%d %b"]
+
+
+# ---------------------------------------------------------------- reading the sheets
+
+def kind_of(tab):
+    t = tab.lower()
+    for kind, keys in KINDS:
+        if any(k in t for k in keys):
+            return kind
+    return None
+
+
+def sheet_id(source):
+    m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]+)", source)
+    return m.group(1) if m else source
+
+
+def fetch_google(source, key_file):
+    """-> (title, {tab: rows}) for one spreadsheet, read with a service account (read-only)."""
+    if not os.path.isfile(key_file):
+        raise RuntimeError(f"no Google key file at {key_file} (see 'Letting the Pi read the "
+                           "sheet' in the README)")
+    try:
+        from google.oauth2 import service_account
+        from google.auth.transport.requests import AuthorizedSession
+    except ImportError:
+        raise RuntimeError("the Google modules are missing: sudo apt install python3-google-auth "
+                           "python3-requests")
+
+    creds = service_account.Credentials.from_service_account_file(
+        key_file, scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
+    session = AuthorizedSession(creds)
+    sid = sheet_id(source)
+    meta = session.get(f"{SHEETS_API}/{sid}", timeout=30,
+                       params={"fields": "properties.title,sheets.properties.title"})
+    if meta.status_code in (403, 404):
+        raise RuntimeError(f"can't open the sheet (HTTP {meta.status_code}): is it shared with "
+                           f"{creds.service_account_email}?")
+    meta.raise_for_status()
+    info = meta.json()
+    tabs = [s["properties"]["title"] for s in info.get("sheets", []) if kind_of(s["properties"]["title"])]
+    data = {}
+    if tabs:
+        ranges = [("ranges", "'" + t.replace("'", "''") + "'") for t in tabs]
+        resp = session.get(f"{SHEETS_API}/{sid}/values:batchGet", params=ranges, timeout=30)
+        resp.raise_for_status()
+        for tab, vr in zip(tabs, resp.json().get("valueRanges", [])):
+            data[tab] = vr.get("values", [])
+    return info.get("properties", {}).get("title", sid), data
+
+
+def fetch_local(path):
+    """A folder of .csv files (file name = tab name) or one .csv file. For testing / offline."""
+    files = [path] if os.path.isfile(path) else sorted(
+        os.path.join(path, f) for f in os.listdir(path) if f.lower().endswith(".csv"))
+    data = {}
+    for f in files:
+        tab = os.path.splitext(os.path.basename(f))[0]
+        if kind_of(tab):
+            with open(f, newline="", encoding="utf-8-sig") as fh:
+                data[tab] = list(csv.reader(fh))
+    return os.path.basename(path.rstrip("/")), data
+
+
+def refresh_cache(sources, key_file, cache_file, max_age_minutes, force=False, log=print):
+    """Fetch every source if the cache is old. A source that fails keeps its last good data."""
+    try:
+        with open(cache_file, encoding="utf-8") as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {"fetched": 0, "sources": {}}
+    if not force and time.time() - cache.get("fetched", 0) < max_age_minutes * 60 and \
+            set(cache.get("sources", {})) >= set(sources):
+        return cache
+    for src in sources:
+        try:
+            if os.path.exists(src):
+                title, data = fetch_local(src)
+            else:
+                title, data = fetch_google(src, key_file)
+            cache["sources"][src] = {"title": title, "tabs": data}
+        except Exception as e:   # keep the old copy; say why once per fetch
+            log(f"dashboard: could not read {src}: {e}")
+    cache["sources"] = {s: v for s, v in cache["sources"].items() if s in sources}
+    cache["fetched"] = time.time()
+    tmp = cache_file + ".tmp"
+    os.makedirs(os.path.dirname(cache_file) or ".", exist_ok=True)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cache, f)
+    os.replace(tmp, cache_file)
+    return cache
+
+
+# ---------------------------------------------------------------- understanding the rows
+
+def norm(s):
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def map_columns(header):
+    heads = [norm(h).lower() for h in header]
+    found = {}
+    for field, names in COLUMNS:
+        for i, h in enumerate(heads):
+            if i not in found.values() and h in names:
+                found[field] = i
+                break
+    for field, names in COLUMNS:
+        if field in found:
+            continue
+        for i, h in enumerate(heads):
+            if i not in found.values() and h and any(n in h for n in names):
+                found[field] = i
+                break
+    return found
+
+
+def parse_time(s):
+    """'10:05', '10:05 AM', '3pm', '15:30', 'noon' -> minutes after midnight, or None."""
+    s = norm(s).lower().replace(".", "")
+    if not s:
+        return None
+    if s == "noon":
+        return 12 * 60
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*([ap])?m?", s)
+    if not m:
+        return None
+    h, mins, ap = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+    if h > 23 or mins > 59:
+        return None
+    if ap == "p" and h < 12:
+        h += 12
+    elif ap == "a" and h == 12:
+        h = 0
+    elif not ap and 1 <= h <= 6:
+        h += 12   # school hours: "1:30" means 1:30 PM
+    return h * 60 + mins
+
+
+def parse_time_range(s):
+    """'3:00-4:30', '3:00 PM to 4:30 PM' or one time -> (start, end)."""
+    parts = re.split(r"\s*(?:-|–|—|\bto\b)\s*", norm(s).lower(), maxsplit=1)
+    start = parse_time(parts[0]) if parts else None
+    end = parse_time(parts[1]) if len(parts) > 1 else None
+    if start is not None and end is not None and end < start and end < 12 * 60:
+        end += 12 * 60   # "11:30-1:00"
+    return start, end
+
+
+def parse_date(s, today):
+    s = norm(s)
+    s = re.sub(r"^[A-Za-z]+,\s*", "", s)   # "Wednesday, December 9, 2026"
+    s = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", s)
+    for fmt in DATE_FORMATS:
+        try:
+            return dt.datetime.strptime(s, fmt).date()
+        except ValueError:
+            pass
+    for fmt in SHORT_DATE_FORMATS:
+        try:
+            d = dt.datetime.strptime(f"{s} {today.year}", fmt + " %Y").date()
+            if (today - d).days > 180:   # "Jan 5" seen in December means next year
+                d = d.replace(year=today.year + 1)
+            return d
+        except ValueError:
+            pass
+    return None
+
+
+def day_matches(raw, day):
+    """Does a Day/Date cell ('Mon', 'Tue/Thu', 'MWF', 'Daily', '12/9') include this date?"""
+    s = norm(raw).lower()
+    if s in EVERY_SCHOOL_DAY:
+        return day.weekday() < 5
+    d = parse_date(raw, day)
+    if d:
+        return d == day
+    days = set()
+    for tok in re.split(r"[\s,/&+;]+|\band\b", s):
+        tok = tok.strip(".")
+        if not tok:
+            continue
+        if tok not in WEEKDAYS and tok.endswith("s") and tok[:-1] in WEEKDAYS:
+            tok = tok[:-1]   # "Wednesdays"
+        if tok in WEEKDAYS:
+            days.add(WEEKDAYS[tok])
+        elif re.fullmatch(r"[mtwrf]+", tok):   # MWF, TR
+            days.update(WEEKDAYS[c] for c in tok)
+    return day.weekday() in days
+
+
+def norm_period(s):
+    """'3', '3rd', 'Period 3', 'P3' -> '3'; 'Lunch' -> 'lunch'."""
+    s = norm(s).lower()
+    m = re.search(r"\d+", s)
+    return m.group() if m else re.sub(r"\bperiod\b", "", s).strip()
+
+
+def read_rows(cache):
+    """-> {kind: [row dicts]} from every tab of every source."""
+    out = {k: [] for k, _ in KINDS}
+    for src in cache.get("sources", {}).values():
+        for tab, values in src.get("tabs", {}).items():
+            kind = kind_of(tab)
+            if not kind or not values:
+                continue
+            cols = map_columns(values[0])
+            for raw in values[1:]:
+                get = lambda f: norm(raw[cols[f]]) if f in cols and cols[f] < len(raw) else ""
+                row = {f: get(f) for f, _ in COLUMNS}
+                if not any(row.values()):
+                    continue
+                start, end = parse_time_range(row["start"])
+                if end is None and row["end"]:
+                    end = parse_time(row["end"])
+                row.update(kind=kind, start_min=start, end_min=end)
+                out[kind].append(row)
+    return out
+
+
+def bell_schedule(rows):
+    bells = []
+    for r in rows:
+        name = r["period"] or r["name"]
+        if name and r["start_min"] is not None and r["end_min"] is not None:
+            bells.append({"name": name, "key": norm_period(name), "start": r["start_min"], "end": r["end_min"]})
+    return sorted(bells, key=lambda b: b["start"])
+
+
+# ---------------------------------------------------------------- what to show now
+
+def fmt_time(minutes):
+    h, m = divmod(int(minutes), 60)
+    return f"{(h - 1) % 12 + 1}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def period_label(name):
+    s = norm(name)
+    if re.fullmatch(r"\d+", s):
+        n = int(s)
+        suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        return f"{n}{suffix} Period"
+    return s
+
+
+def fmt_name(name, style):
+    name = norm(name)
+    if "," in name:   # "Smith, Maya" -> "Maya Smith"
+        last, first = [p.strip() for p in name.split(",", 1)]
+        name = f"{first} {last}"
+    parts = name.split()
+    if style == "full" or len(parts) < 2:
+        return name
+    if style == "first":
+        return parts[0]
+    return f"{parts[0]} {parts[-1][0]}."
+
+
+def no_school(rows, day):
+    return any(day_matches(r["day"], day) and "no school" in (r["name"] + " " + r["detail"]).lower()
+               for r in rows["events"])
+
+
+def school_day(rows, bells, day):
+    return bool(bells) and day.weekday() < 5 and not no_school(rows, day)
+
+
+def next_school_day(rows, bells, day):
+    for i in range(1, 15):
+        d = day + dt.timedelta(days=i)
+        if school_day(rows, bells, d):
+            return d
+    return day + dt.timedelta(days=1)
+
+
+def period_of(row, bells):
+    """The bell period a lesson/club belongs to: its Period column, or the period its time falls in."""
+    if row["period"]:
+        return norm_period(row["period"])
+    if row["start_min"] is not None:
+        for b in bells:
+            if b["start"] <= row["start_min"] < b["end"]:
+                return b["key"]
+    return None
+
+
+def day_state(bells, now_min):
+    """-> (state, current bell, next bell). state: before, period, passing, after."""
+    if now_min < bells[0]["start"]:
+        return "before", None, bells[0]
+    for i, b in enumerate(bells):
+        if b["start"] <= now_min < b["end"]:
+            return "period", b, bells[i + 1] if i + 1 < len(bells) else None
+        if i + 1 < len(bells) and b["end"] <= now_min < bells[i + 1]["start"]:
+            return "passing", b, bells[i + 1]
+    return "after", None, None
+
+
+def lesson_item(r, style):
+    sub = " · ".join(x for x in (r["detail"], r["place"]) if x)
+    return {"title": fmt_name(r["name"], style), "sub": sub}
+
+
+def club_item(r):
+    sub = " · ".join(x for x in (r["place"], r["who"]) if x)
+    return {"title": r["name"], "sub": sub}
+
+
+def timeline_item(r):
+    when = fmt_time(r["start_min"]) if r["start_min"] is not None else "All day"
+    title = r["name"]
+    if r["kind"] == "sports" and r["detail"]:
+        opp = r["detail"]
+        title += f" {opp}" if re.match(r"(?i)\s*(vs\b|@|at\b)", opp) else f" vs. {opp}"
+    elif r["kind"] != "sports" and r["detail"]:
+        title += f" – {r['detail']}"
+    return {"when": when, "title": title, "place": r["place"], "kind": r["kind"],
+            "sort": r["start_min"] if r["start_min"] is not None else -1}
+
+
+def timeline(rows, bells, day, after_min=None):
+    """Events, sports and after-school clubs on a day, in time order (finished ones dropped)."""
+    items = []
+    for r in rows["events"] + rows["sports"]:
+        if day_matches(r["day"], day) and "no school" not in r["name"].lower():
+            items.append((r, timeline_item(r)))
+    weekly_ok = not no_school(rows, day)   # weekly clubs don't meet on a "No school" day
+    for r in rows["clubs"]:   # clubs with a time outside the school day
+        if weekly_ok and day_matches(r["day"], day) and r["start_min"] is not None and period_of(r, bells) is None:
+            items.append((r, timeline_item(r)))
+    if after_min is not None:
+        def still_on(r):
+            if r["start_min"] is None:
+                return True
+            return (r["end_min"] if r["end_min"] is not None else r["start_min"] + 60) > after_min
+        items = [(r, i) for r, i in items if still_on(r)]
+    return [i for _, i in sorted(items, key=lambda x: x[1]["sort"])]
+
+
+def plan(rows, now, name_style, between_periods):
+    """Decide everything the dashboard shows at this moment."""
+    today, now_min = now.date(), now.hour * 60 + now.minute
+    bells = bell_schedule(rows["bells"])
+    view = {"status": "", "status_sub": "", "next": "", "focus": [], "timeline_title": "Today",
+            "timeline": [], "exclusive": False}
+
+    def focus_for(day, keys, heading_for):
+        sections = []
+        lessons = [r for r in rows["lessons"] if day_matches(r["day"], day) and period_of(r, bells) in keys]
+        clubs = [r for r in rows["clubs"] if day_matches(r["day"], day) and period_of(r, bells) in keys]
+        if lessons:
+            sections.append({"heading": heading_for("Music lessons"),
+                             "items": [lesson_item(r, name_style) for r in lessons], "kind": "lessons"})
+        if clubs:
+            sections.append({"heading": heading_for("Clubs"), "items": [club_item(r) for r in clubs],
+                             "kind": "clubs"})
+        return sections
+
+    def whole_day(day, suffix=""):   # every period's lessons and clubs, in bell order
+        out = []
+        for b in bells:
+            out += focus_for(day, {b["key"]}, lambda what, b=b: f"{what} · {period_label(b['name'])}{suffix}")
+        return out
+
+    if not school_day(rows, bells, today):
+        nxt = next_school_day(rows, bells, today)
+        view["status"] = "No school today" if bells and today.weekday() < 5 else (
+            "Weekend" if today.weekday() >= 5 else "Today")
+        if bells:
+            view["status_sub"] = f"Back {nxt.strftime('%A, %B')} {nxt.day}"
+        view["timeline"] = timeline(rows, bells, today, now_min)
+        if not view["timeline"]:
+            view["timeline_title"] = f"Coming up {nxt.strftime('%A')}"
+            view["timeline"] = timeline(rows, bells, nxt)
+        return view
+
+    state, cur, nxt = day_state(bells, now_min)
+    if state == "before":
+        view["status"] = "Good morning"
+        view["status_sub"] = f"{period_label(nxt['name'])} starts at {fmt_time(nxt['start'])}"
+        view["focus"] = whole_day(today)
+        view["timeline"] = timeline(rows, bells, today, now_min)
+    elif state in ("period", "passing"):
+        if state == "period":
+            view["status"] = period_label(cur["name"])
+            view["status_sub"] = f"{fmt_time(cur['start'])} – {fmt_time(cur['end'])}"
+            if nxt:
+                view["next"] = f"Next: {period_label(nxt['name'])} at {fmt_time(nxt['start'])}"
+            focus_bell, word = cur, "now"
+        else:
+            view["status"] = "Passing time"
+            view["status_sub"] = f"{period_label(nxt['name'])} starts at {fmt_time(nxt['start'])}"
+            view["exclusive"] = between_periods
+            focus_bell, word = nxt, "next"
+        label = period_label(focus_bell["name"])
+        view["focus"] = focus_for(today, {focus_bell["key"]},
+                                  lambda what: f"{what} · {label}")
+        view["timeline"] = timeline(rows, bells, today, now_min)
+    else:   # after school
+        tomorrow = next_school_day(rows, bells, today)
+        view["status"] = "After school"
+        view["status_sub"] = f"Classes ended at {fmt_time(bells[-1]['end'])}"
+        view["timeline"] = timeline(rows, bells, today, now_min)
+        if not view["timeline"]:
+            view["timeline_title"] = f"Coming up {tomorrow.strftime('%A')}"
+            view["timeline"] = timeline(rows, bells, tomorrow)
+        view["focus"] = whole_day(tomorrow, f" {tomorrow.strftime('%a')}")
+    return view
+
+
+# ---------------------------------------------------------------- weather
+
+def wx_kind(code, is_day=1):
+    code = int(code if code is not None else -1)
+    if code in (0, 1):
+        return "sun" if is_day else "moon"
+    if code == 2:
+        return "partly" if is_day else "partly-night"
+    if code == 3:
+        return "cloud"
+    if code in (45, 48):
+        return "fog"
+    if code in (71, 73, 75, 77, 85, 86):
+        return "snow"
+    if code in (95, 96, 99):
+        return "storm"
+    if code >= 51:
+        return "rain"
+    return "cloud"
+
+
+_SUN = ('<circle cx="32" cy="32" r="12" fill="#FFC53D"/><g stroke="#FFC53D" stroke-width="4" '
+        'stroke-linecap="round">' + "".join(
+            f'<line x1="{32 + 18 * c:.1f}" y1="{32 + 18 * s:.1f}" x2="{32 + 25 * c:.1f}" y2="{32 + 25 * s:.1f}"/>'
+            for c, s in [(1, 0), (0.707, 0.707), (0, 1), (-0.707, 0.707), (-1, 0), (-0.707, -0.707),
+                         (0, -1), (0.707, -0.707)]) + '</g>')
+_MOON = '<path d="M40 10a22 22 0 1 0 14 34A18 18 0 0 1 40 10z" fill="#E8E3C9"/>'
+_CLOUD = ('<path d="M20 50h28a11 11 0 0 0 0-22 15 15 0 0 0-28-4 12 12 0 0 0 0 26z" fill="{c}"/>')
+ICONS = {
+    "sun": _SUN,
+    "moon": _MOON,
+    "partly": '<g transform="translate(-8,-8) scale(.8)">' + _SUN + '</g>' + _CLOUD.format(c="#DCE3EC"),
+    "partly-night": '<g transform="translate(-4,-6) scale(.75)">' + _MOON + '</g>' + _CLOUD.format(c="#DCE3EC"),
+    "cloud": _CLOUD.format(c="#C9D3DF"),
+    "fog": _CLOUD.format(c="#AEB8C4") + '<g stroke="#AEB8C4" stroke-width="4" stroke-linecap="round">'
+           '<line x1="12" y1="57" x2="52" y2="57"/><line x1="18" y1="63" x2="46" y2="63"/></g>',
+    "rain": _CLOUD.format(c="#B9C4D1") + '<g stroke="#5AB0FF" stroke-width="4" stroke-linecap="round">'
+            '<line x1="24" y1="55" x2="20" y2="63"/><line x1="34" y1="55" x2="30" y2="63"/>'
+            '<line x1="44" y1="55" x2="40" y2="63"/></g>',
+    "snow": _CLOUD.format(c="#C9D3DF") + '<g fill="#FFFFFF"><circle cx="22" cy="58" r="3"/>'
+            '<circle cx="32" cy="62" r="3"/><circle cx="42" cy="58" r="3"/></g>',
+    "storm": _CLOUD.format(c="#98A4B3") + '<path d="M34 50l-8 10h7l-4 9 11-13h-7l4-6z" fill="#FFC53D"/>',
+}
+
+
+def icon(kind, size):
+    return f'<svg width="{size}" height="{size}" viewBox="0 0 64 64">{ICONS.get(kind, ICONS["cloud"])}</svg>'
+
+
+def load_weather(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            w = json.load(f)
+        if time.time() - w.get("fetched", 0) > 3 * 3600:
+            return None   # old forecast: better none than wrong
+        return w
+    except (OSError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- the page
+
+CSS = """
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; }
+body { background: #0E1A2B; color: #F2F5F9;
+       font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; }
+header { height: 128px; display: flex; align-items: center; padding: 0 56px;
+         background: #13243A; border-bottom: 3px solid #2B4A70; }
+header .title { font-size: 50px; font-weight: 700; letter-spacing: .5px; }
+header .date { font-size: 34px; color: #A9B9CC; margin-left: 28px; padding-left: 28px;
+               border-left: 2px solid #34506F; }
+main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows: auto 1fr;
+       gap: 28px; padding: 30px 40px; height: 952px; }
+.now { grid-column: 1 / 3; }
+.focus { grid-column: 1; grid-row: 2; }
+.tl { grid-column: 2; grid-row: 2; }
+.wx { grid-column: 3; grid-row: 1 / 3; }
+.card { background: #16283F; border-radius: 22px; padding: 30px 36px; overflow: hidden; }
+.now { display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
+.now .status { font-size: 76px; font-weight: 700; color: #FFFFFF; }
+.now .sub { font-size: 38px; color: #B7C6D8; }
+.now .next { width: 100%; font-size: 32px; color: #7FC4FF; margin-top: 6px; }
+.now.passing { background: #1F3B2C; }
+.now.passing .status { color: #8EF0B0; }
+.focus, .tl { min-height: 0; }
+h2 { font-size: 30px; text-transform: uppercase; letter-spacing: 2px; color: #7FA6CF;
+     margin-bottom: 18px; }
+.section + .section { margin-top: 26px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 34px; row-gap: 14px; }
+.item .t { font-size: 34px; font-weight: 700; white-space: nowrap; overflow: hidden;
+           text-overflow: ellipsis; }
+.item .s { font-size: 25px; color: #A9B9CC; white-space: nowrap; overflow: hidden;
+           text-overflow: ellipsis; }
+.more { font-size: 28px; color: #7FA6CF; margin-top: 12px; }
+.empty { font-size: 34px; color: #7D8FA5; }
+.wx-now { display: flex; align-items: center; gap: 18px; }
+.wx-temp { font-size: 108px; font-weight: 700; line-height: 1; }
+.wx-desc { font-size: 36px; }
+.wx-meta { font-size: 28px; color: #A9B9CC; margin-top: 14px; line-height: 1.4; }
+.hours { display: flex; justify-content: space-between; margin-top: 26px; padding-top: 22px;
+         border-top: 2px solid #26405F; }
+.hour { text-align: center; font-size: 26px; color: #C9D5E3; }
+.hour b { display: block; font-size: 32px; color: #FFFFFF; }
+.days { margin-top: 18px; padding-top: 10px; border-top: 2px solid #26405F; }
+.day { display: grid; grid-template-columns: 96px 64px 1fr auto; align-items: center;
+       font-size: 32px; padding: 6px 0; }
+.day .lo { color: #8FA3BA; }
+.day .pop { color: #5AB0FF; font-size: 24px; margin-left: 12px; }
+.row { display: grid; grid-template-columns: 150px 1fr; gap: 16px; padding: 12px 0;
+       border-bottom: 1px solid #22395A; align-items: baseline; }
+.row:last-child { border-bottom: 0; }
+.row .w { font-size: 27px; color: #7FC4FF; font-weight: 700; }
+.row .t { font-size: 29px; font-weight: 700; line-height: 1.25; display: -webkit-box;
+          -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.row .p { font-size: 25px; color: #A9B9CC; white-space: nowrap; overflow: hidden;
+          text-overflow: ellipsis; }
+.tag { font-size: 20px; padding: 3px 10px; border-radius: 8px; margin-right: 10px;
+       vertical-align: 4px; font-weight: 700; letter-spacing: 1px; }
+.tag.sports { background: #2E5C3E; color: #A7F3C0; }
+.tag.events { background: #4A3A6B; color: #D8C8FF; }
+.tag.clubs { background: #5A4524; color: #FFD9A0; }
+"""
+
+TAG = {"sports": "SPORTS", "events": "EVENT", "clubs": "CLUB"}
+
+
+def e(s):
+    return html.escape(str(s or ""))
+
+
+def render_focus(sections, limit_rows):
+    if not sections:
+        return '<div class="empty">Nothing scheduled.</div>'
+    out, rows_left = [], limit_rows
+    for sec in sections:
+        if rows_left <= 1:
+            out.append(f'<div class="more">+ more for later today</div>')
+            break
+        items = sec["items"]
+        per_col = max(1, min((len(items) + 1) // 2, rows_left - 1))
+        shown = items[:per_col * 2]
+        rows_left -= per_col + 1
+        cells = "".join(f'<div class="item"><div class="t">{e(i["title"])}</div>'
+                        f'<div class="s">{e(i["sub"]) or "&nbsp;"}</div></div>' for i in shown)
+        more = f'<div class="more">+ {len(items) - len(shown)} more</div>' if len(items) > len(shown) else ""
+        out.append(f'<div class="section"><h2>{e(sec["heading"])}</h2><div class="grid">{cells}</div>{more}</div>')
+    return "".join(out)
+
+
+def render_weather(w):
+    if not w:
+        return '<div class="card wx"><h2>Weather</h2><div class="empty">Weather not available right now.</div></div>'
+    cur, u = w["current"], w.get("units", "F")
+    line2 = []
+    if cur.get("feels") is not None:
+        line2.append(f"Feels like {round(cur['feels'])}°")
+    if cur.get("wind") is not None:
+        line2.append(f"Wind {round(cur['wind'])} {w.get('wind_units', 'mph')}")
+    today = w["daily"][0] if w.get("daily") else None
+    meta = [f"High {round(today['hi'])}° · Low {round(today['lo'])}°" if today else ""] + line2
+    hours = "".join(
+        f'<div class="hour">{e(h["label"])}{icon(wx_kind(h["code"], h.get("is_day", 1)), 56)}'
+        f'<b>{round(h["temp"])}°</b></div>' for h in w.get("hourly", [])[:12:2])
+    days = "".join(
+        f'<div class="day"><span>{e(d["label"])}</span>{icon(wx_kind(d["code"]), 48)}'
+        f'<span>{round(d["hi"])}° <span class="lo">{round(d["lo"])}°</span></span>'
+        f'<span class="pop">{(str(round(d["pop"])) + "%") if d.get("pop") else ""}</span></div>'
+        for d in w.get("daily", [])[1:5])
+    return (f'<div class="card wx"><h2>Weather</h2><div class="wx-now">'
+            f'{icon(wx_kind(cur.get("code"), cur.get("is_day", 1)), 140)}'
+            f'<div><div class="wx-temp">{round(cur["temp"])}°{e(u)}</div>'
+            f'<div class="wx-desc">{e(cur.get("desc", ""))}</div>'
+            f'<div class="wx-meta">{"<br>".join(e(m) for m in meta if m)}</div></div></div>'
+            f'<div class="hours">{hours}</div><div class="days">{days}</div></div>')
+
+
+def render_timeline(title, items, limit):
+    if not items:
+        body = '<div class="empty">Nothing else scheduled.</div>'
+    else:
+        body = "".join(
+            f'<div class="row"><div class="w">{e(i["when"])}</div><div>'
+            f'<div class="t"><span class="tag {i["kind"]}">{TAG.get(i["kind"], "")}</span>{e(i["title"])}</div>'
+            f'{"<div class=p>" + e(i["place"]) + "</div>" if i["place"] else ""}</div></div>'
+            for i in items[:limit])
+        if len(items) > limit:
+            body += f'<div class="more">+ {len(items) - limit} more</div>'
+    return f'<div class="card tl"><h2>{e(title)}</h2>{body}</div>'
+
+
+def render(view, weather, title, now):
+    date = f"{now.strftime('%A, %B')} {now.day}"
+    now_cls = "card now passing" if view["status"] == "Passing time" else "card now"
+    nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>
+<header><div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
+<main>
+ <div class="{now_cls}"><div class="status">{e(view["status"])}</div><div class="sub">{e(view["status_sub"])}</div>{nxt}</div>
+ <div class="card focus">{render_focus(view["focus"], 9)}</div>
+ {render_timeline(view["timeline_title"], view["timeline"], 5)}
+ {render_weather(weather)}
+</main></body></html>
+"""
+
+
+# ---------------------------------------------------------------- commands
+
+def common_args(p):
+    p.add_argument("--source", action="append", default=[], help="Google Sheet link/ID, or a .csv folder")
+    p.add_argument("--key", default="/etc/av-display-google.json", help="service account key (JSON)")
+    p.add_argument("--cache", default="/var/lib/av-display/dashboard-cache.json")
+    p.add_argument("--fetch-minutes", type=float, default=5)
+    p.add_argument("--weather", default="/run/av-display/weather.json")
+    p.add_argument("--title", default="")
+    p.add_argument("--names", default="initial", choices=["initial", "first", "full"])
+    p.add_argument("--between-periods", default="yes", choices=["yes", "no"])
+    p.add_argument("--now", help="pretend it is this time, e.g. '2026-12-09 10:52' (testing)")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build")
+    common_args(b)
+    b.add_argument("--out", required=True, help="the dashboard page (.html)")
+    b.add_argument("--mode-file", required=True)
+    c = sub.add_parser("check")
+    common_args(c)
+    args = p.parse_args(argv)
+
+    now = dt.datetime.strptime(args.now, "%Y-%m-%d %H:%M") if args.now else dt.datetime.now()
+    log = lambda msg: print(msg, file=sys.stderr)
+    cache = refresh_cache(args.source, args.key, args.cache, args.fetch_minutes,
+                          force=(args.cmd == "check"), log=log)
+    rows = read_rows(cache)
+    view = plan(rows, now, args.names, args.between_periods == "yes")
+
+    if args.cmd == "check":
+        for src, v in cache.get("sources", {}).items():
+            tabs = ", ".join(f"{t} ({kind_of(t)}, {max(len(r) - 1, 0)} rows)" for t, r in v["tabs"].items())
+            print(f"{v['title']}: {tabs or 'no Bells/Lessons/Clubs/Sports/Events tabs found'}")
+        missing = [s for s in args.source if s not in cache.get("sources", {})]
+        for s in missing:
+            print(f"{s}: could not be read (see the message above)")
+        print(f"\nAt {now:%A %H:%M}: {view['status']} – {view['status_sub']}")
+        for sec in view["focus"]:
+            print(f"  {sec['heading']}: " + ", ".join(i["title"] for i in sec["items"]))
+        print(f"  {view['timeline_title']}: " + ", ".join(f"{i['when']} {i['title']}" for i in view["timeline"]))
+        return 0 if not missing else 1
+
+    page = render(view, load_weather(args.weather), args.title, now)
+    try:
+        with open(args.out, encoding="utf-8") as f:
+            changed = f.read() != page
+    except OSError:
+        changed = True
+    if changed:
+        tmp = args.out + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(page)
+        os.chmod(tmp, 0o644)   # Chromium reads it as the avdisplay user
+        os.replace(tmp, args.out)
+        print("changed")
+    mode = "exclusive" if view["exclusive"] else "rotate"
+    with open(args.mode_file + ".tmp", "w") as f:
+        f.write(mode + "\n")
+    os.replace(args.mode_file + ".tmp", args.mode_file)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

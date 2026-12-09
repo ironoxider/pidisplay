@@ -19,11 +19,14 @@
 #
 # mpv mode only (Pi 3 B+, 4, 5 on the current OS):
 #   - INFO_BAR: date, time and weather along the bottom of photos (infobar.lua, weather.py)
+#   - DASHBOARD: a "Today" slide (dashboard.py) with the current period, music lessons, clubs,
+#     sports, events and the weather, from Google Sheets. Between periods it is the only slide.
 #   - web pages as slides: a .url file in the folder (e.g. a link dragged out of a browser).
 #     Chromium takes a picture of the page every PAGE_MINUTES and it is shown like a photo.
 #
 #   sudo av-display --sync      copy the network folder now and show what happened (for testing)
 #   sudo av-display --weather   get the weather now and show it (for testing)
+#   sudo av-display --dashboard read the schedule sheets now and show what was found
 
 CONF=/etc/av-display.conf
 MEDIA_DIR=/home/pi/media
@@ -50,6 +53,14 @@ WEATHER_UNITS=F
 WEATHER_MINUTES=15
 PAGE_MINUTES=5
 PAGE_ZOOM=1
+DASHBOARD=no
+DASHBOARD_TITLE=
+DASHBOARD_SHEETS=
+GOOGLE_KEY_FILE=/etc/av-display-google.json
+DASHBOARD_EVERY=4
+DASHBOARD_BETWEEN_PERIODS=yes
+DASHBOARD_NAMES=initial
+DASHBOARD_FETCH_MINUTES=5
 [ -f "$CONF" ] && . "$CONF"
 
 TTY=${AV_TTY:-/dev/tty1}
@@ -62,6 +73,10 @@ STATE_DIR=/var/lib/av-display
 RUN_DIR=/run/av-display
 WEATHER_FILE=$RUN_DIR/weather.txt
 PAGES_DIR=$STATE_DIR/pages
+DASH_DIR=$STATE_DIR/dashboard
+DASH_HTML=$RUN_DIR/dashboard.html
+DASH_PNG=$DASH_DIR/dashboard.png
+DASH_MODE=$RUN_DIR/dashboard-mode
 PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as root
 declare -A WARNED=()
 NET_MOUNT=/mnt/av-display-share
@@ -69,6 +84,7 @@ NET_COPY=/var/lib/av-display/network
 FBI_PID=
 MPV_PID=
 WEATHER_PID=
+DASH_PID=
 SYNC_PID=
 PLAYLIST=/run/av-display.m3u
 
@@ -156,10 +172,12 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local seconds=$IMAGE_SECONDS
     # A single photo just stays up, instead of being reloaded every IMAGE_SECONDS.
     [ $# -eq 1 ] && ! has_ext "$1" "$VIDEO_EXT" && seconds=inf
+    # The dashboard on its own is reloaded every 30 s, so changes to it show up.
+    [ $# -eq 1 ] && [ "$1" = "$DASH_PNG" ] && seconds=30
     local bar=()
-    if [ "$INFO_BAR" = yes ] && [ -f "$LIB/infobar.lua" ]; then
+    if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -187,8 +205,10 @@ page_snapshot() {   # page_snapshot URLFILE URL -> where its picture is kept
     echo "$PAGES_DIR/$(printf '%s\n%s' "$1" "$2" | md5sum | cut -c1-16).png"
 }
 
-render_page() {   # render_page URL OUT.png   (takes a picture of the page with Chromium)
-    local browser tmp="$PAGES_DIR/.render.png" w h runas=() sandbox=()
+render_page() {   # render_page URL OUT.png [ZOOM] [NAME]   (a picture of the page, by Chromium)
+    # NAME keeps the dashboard's Chromium apart from the web pages' (they can run at once).
+    local zoom=${3:-$PAGE_ZOOM} name=${4:-page}
+    local browser tmp="$PAGES_DIR/.render-$name.png" w h runas=() sandbox=()
     browser=${AV_BROWSER:-$(command -v chromium || command -v chromium-browser)}
     if [ -z "$browser" ]; then
         log "web pages need Chromium; run the installer again (sudo ./install.sh)"
@@ -206,14 +226,14 @@ render_page() {   # render_page URL OUT.png   (takes a picture of the page with 
         sandbox=(--no-sandbox)   # testing only: Chromium won't run as root otherwise
     fi
     # A smaller window at a larger zoom gives the same 1920x1080 picture with bigger text.
-    w=$(awk -v z="$PAGE_ZOOM" 'BEGIN { printf "%d", 1920 / z }')
-    h=$(awk -v z="$PAGE_ZOOM" 'BEGIN { printf "%d", 1080 / z }')
+    w=$(awk -v z="$zoom" 'BEGIN { printf "%d", 1920 / z }')
+    h=$(awk -v z="$zoom" 'BEGIN { printf "%d", 1080 / z }')
     rm -f "$tmp"
     # --virtual-time-budget: let the page finish loading (up to 15 s) before the picture.
     nice -n 10 timeout 90 "${runas[@]}" "$browser" --headless=new "${sandbox[@]}" \
         --no-first-run --disable-gpu --hide-scrollbars --mute-audio \
-        --user-data-dir="$PAGES_DIR/.profile" --window-size="$w,$h" \
-        --force-device-scale-factor="$PAGE_ZOOM" --virtual-time-budget=15000 \
+        --user-data-dir="$PAGES_DIR/.profile-$name" --window-size="$w,$h" \
+        --force-device-scale-factor="$zoom" --virtual-time-budget=15000 \
         --screenshot="$tmp" "$1" >/dev/null 2>&1
     if [ -s "$tmp" ]; then
         mv -f "$tmp" "$2"   # same name every time: mpv shows the new picture next time round
@@ -245,7 +265,8 @@ refresh_pages() {   # refresh_pages FILES...   re-take old or missing page pictu
 
 update_weather() {
     python3 -I "$LIB/weather.py" --zip "$WEATHER_ZIP" --lat "$WEATHER_LAT" --lon "$WEATHER_LON" \
-        --units "$WEATHER_UNITS" --out "$WEATHER_FILE" --cache "$STATE_DIR/weather-location.json"
+        --units "$WEATHER_UNITS" --out "$WEATHER_FILE" --json-out "$RUN_DIR/weather.json" \
+        --cache "$STATE_DIR/weather-location.json"
 }
 
 weather_loop() {
@@ -258,21 +279,72 @@ weather_loop() {
     done
 }
 
+dashboard_args() {   # the settings dashboard.py needs, as arguments
+    local src
+    DASH_ARGS=(--key "$GOOGLE_KEY_FILE" --cache "$STATE_DIR/dashboard-cache.json"
+               --fetch-minutes "$DASHBOARD_FETCH_MINUTES" --weather "$RUN_DIR/weather.json"
+               --title "$DASHBOARD_TITLE" --names "$DASHBOARD_NAMES"
+               --between-periods "$DASHBOARD_BETWEEN_PERIODS")
+    for src in $DASHBOARD_SHEETS; do DASH_ARGS+=(--source "$src"); done
+    [ -n "$AV_NOW" ] && DASH_ARGS+=(--now "$AV_NOW")   # testing: pretend it is this time
+}
+
+dashboard_loop() {
+    # Every 20 s: rebuild the page (it changes when a period starts, the sheets or the weather
+    # change), and take a new picture of it only when it changed.
+    local out
+    dashboard_args
+    mkdir -p "$DASH_DIR"
+    while true; do
+        out=$(python3 -I "$LIB/dashboard.py" build "${DASH_ARGS[@]}" --out "$DASH_HTML" --mode-file "$DASH_MODE")
+        if [ "$out" = changed ] || [ ! -s "$DASH_PNG" ]; then
+            render_page "file://$DASH_HTML" "$DASH_PNG" 1 dashboard
+        fi
+        sleep 20
+    done
+}
+
+with_dashboard() {   # with_dashboard ITEMS...   -> ITEMS with the dashboard put in (sets ITEMS)
+    ITEMS=("$@")
+    [ "$DASHBOARD" = yes ] && [ -s "$DASH_PNG" ] || return 0
+    if [ "$(cat "$DASH_MODE" 2>/dev/null)" = exclusive ] || [ $# -eq 0 ]; then
+        ITEMS=("$DASH_PNG")   # between periods (or nothing else to show): only the dashboard
+        return 0
+    fi
+    # First, then again after every DASHBOARD_EVERY slides.
+    local i every=$(( DASHBOARD_EVERY > 0 ? DASHBOARD_EVERY : 4 ))
+    ITEMS=("$DASH_PNG")
+    for (( i=0; i<$#; i++ )); do
+        ITEMS+=("${@:i+1:1}")
+        if (( (i + 1) % every == 0 && i + 1 < $# )); then ITEMS+=("$DASH_PNG"); fi
+    done
+}
+
 run_mpv() {
     local folder files list running_list= items f url png
     mkdir -p "$PAGES_DIR" "$RUN_DIR"
     [ -n "$PAGE_USER" ] && chown "$PAGE_USER" "$PAGES_DIR" 2>/dev/null
-    if [ "$INFO_BAR" = yes ] && { [ -n "$WEATHER_ZIP" ] || [ -n "$WEATHER_LAT" ]; }; then
+    if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && { [ -n "$WEATHER_ZIP" ] || [ -n "$WEATHER_LAT" ]; }; then
         weather_loop &
         WEATHER_PID=$!
     fi
+    if [ "$DASHBOARD" = yes ]; then
+        dashboard_loop &
+        DASH_PID=$!
+    fi
+    local pause=30
+    [ "$DASHBOARD" = yes ] && pause=10   # notice the start of passing time quickly
     while true; do
         folder=$(pick_folder)
         mapfile -t files < <(list_media "$folder")
-        if [ ${#files[@]} -eq 0 ]; then
+        if [ ${#files[@]} -eq 0 ] && { [ "$DASHBOARD" != yes ] || [ ! -s "$DASH_PNG" ]; }; then
             stop_mpv; running_list=
-            log "no photos, videos or web pages in $folder; checking again in 30 seconds"
-            sleep 30
+            if [ "$DASHBOARD" = yes ]; then
+                sleep 5   # the dashboard's first picture is on its way
+            else
+                log "no photos, videos or web pages in $folder; checking again in 30 seconds"
+                sleep 30
+            fi
             continue
         fi
         # Web pages are shown as their latest picture (once there is one).
@@ -286,6 +358,8 @@ run_mpv() {
                 items+=("$f")
             fi
         done
+        with_dashboard "${items[@]}"
+        items=("${ITEMS[@]}")
         # Names plus size and time, so a file replaced under the same name is picked up too.
         # (Not the page pictures' times: those change every few minutes, and mpv simply
         # shows the new picture next time round.)
@@ -303,7 +377,7 @@ run_mpv() {
             fi
         fi
         refresh_pages "${files[@]}"   # mpv keeps playing meanwhile
-        if [ ${#items[@]} -eq 0 ]; then sleep 5; else sleep 30; fi
+        if [ ${#items[@]} -eq 0 ]; then sleep 5; else sleep "$pause"; fi
     done
 }
 
@@ -440,6 +514,13 @@ if [ "$1" = --sync ]; then
     exit
 fi
 
+if [ "$1" = --dashboard ]; then
+    [ -n "$DASHBOARD_SHEETS" ] || { echo "Set DASHBOARD_SHEETS in $CONF"; exit 1; }
+    dashboard_args
+    python3 -I "$LIB/dashboard.py" check "${DASH_ARGS[@]}"
+    exit
+fi
+
 if [ "$1" = --weather ]; then
     if [ -z "$WEATHER_ZIP" ] && [ -z "$WEATHER_LAT" ]; then
         echo "Set WEATHER_ZIP (or WEATHER_LAT and WEATHER_LON) in $CONF"; exit 1
@@ -454,7 +535,7 @@ if [ -n "$NETWORK_SHARE" ]; then
     SYNC_PID=$!
 fi
 
-trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; [ -n "$WEATHER_PID" ] && kill "$WEATHER_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
+trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; [ -n "$WEATHER_PID" ] && kill "$WEATHER_PID" 2>/dev/null; [ -n "$DASH_PID" ] && kill "$DASH_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
 screen_setup
 
 run_classic() {

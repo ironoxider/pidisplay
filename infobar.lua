@@ -1,5 +1,6 @@
 -- AV Display info bar for mpv: date, time and weather in a strip along the bottom (or top)
 -- of the screen, on photos only. Hidden on videos and on web-page slides.
+-- On the dashboard slide it draws a live clock in the dashboard's header instead.
 -- The weather text comes from the file weather.py writes; it is hidden when that is over
 -- 3 hours old, so an old forecast never stays on screen.
 --
@@ -9,12 +10,14 @@ local opts = {
     skip_dir = "/var/lib/av-display/pages/",   -- web-page snapshots: no bar
     position = "bottom",                       -- bottom or top
     clock24 = "no",
+    bar = "yes",          -- the strip on photos (no = only the dashboard clock)
+    dashboard = "",       -- the dashboard picture: gets the header clock
 }
 require("mp.options").read_options(opts, "avdisplay")
 
 local IMAGES = { jpg = true, jpeg = true, png = true, gif = true, bmp = true }
 local overlay = mp.create_osd_overlay("ass-events")
-local showing = false
+local showing = false   -- false, "bar" or "clock"
 
 local function weather()
     local f = io.open(opts.weather_file, "r")
@@ -26,16 +29,16 @@ local function weather()
     return text
 end
 
+local function time_now()
+    if opts.clock24 == "yes" then
+        return os.date("%H:%M")
+    end
+    return (os.date("%I:%M %p"):gsub("^0", ""))
+end
+
 local function clock()
     local day = tonumber(os.date("%d"))
-    local date = os.date("%A, %B ") .. day
-    local time
-    if opts.clock24 == "yes" then
-        time = os.date("%H:%M")
-    else
-        time = (os.date("%I:%M %p"):gsub("^0", ""))
-    end
-    return date .. "     " .. time
+    return os.date("%A, %B ") .. day .. "     " .. time_now()
 end
 
 local function ass_escape(s)
@@ -57,6 +60,13 @@ local function draw()
     local text_style = "\\bord0\\shad0\\fs44\\1c&HFFFFFF&\\fnDejaVu Sans"
 
     overlay.res_x, overlay.res_y = width, 1080
+    if showing == "clock" then
+        -- Right-hand end of the dashboard's 128-pixel header.
+        overlay.data = string.format("{\\an6\\pos(%d,64)\\bord0\\shad0\\b1\\fs76\\1c&HFFFFFF&\\fnDejaVu Sans}%s",
+            width - 56, ass_escape(time_now()))
+        overlay:update()
+        return
+    end
     overlay.data = table.concat({
         -- dark strip, slightly see-through
         string.format("{\\an7\\pos(0,%d)\\bord0\\shad0\\1c&H000000&\\1a&H40&\\p1}m 0 0 l %d 0 %d %d 0 %d{\\p0}",
@@ -70,7 +80,13 @@ end
 mp.register_event("file-loaded", function()
     local path = mp.get_property("path") or ""
     local ext = (path:match("%.([^./]+)$") or ""):lower()
-    showing = IMAGES[ext] == true and path:sub(1, #opts.skip_dir) ~= opts.skip_dir
+    if opts.dashboard ~= "" and path == opts.dashboard then
+        showing = "clock"
+    elseif opts.bar == "yes" and IMAGES[ext] and path:sub(1, #opts.skip_dir) ~= opts.skip_dir then
+        showing = "bar"
+    else
+        showing = false
+    end
     draw()
 end)
 mp.observe_property("osd-dimensions", "native", function() draw() end)
