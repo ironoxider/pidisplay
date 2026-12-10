@@ -305,9 +305,40 @@ sharing calendars externally (Admin console > Apps > Google Workspace > Calendar
 settings), at least for that calendar's owner. The Pi's clock and time zone must be right as well
 (they are if the bell times are right).
 
+## Settings page (in a web browser)
+
+Instead of editing the settings file, anyone on the school network can open the Pi's settings
+page in a browser: **http://&lt;the Pi's address&gt;/**, for example `http://192.168.1.50/`, or
+`http://lobby-pi.local/` using the Pi's name. The installer prints the address at the end, and
+`hostname -I` on the Pi shows it.
+
+The page has every setting below with an explanation, and buttons to:
+- **Save and restart the slideshow.** The screen goes dark for a few seconds while it restarts.
+- **Test the dashboard sheets and calendars** (the same as `sudo av-display --dashboard`).
+- **Copy the network folder now.**
+- **Upload the Google key**, and see the email address to share sheets and calendars with.
+- See **the dashboard as it is right now**, and the slideshow's **log**.
+
+It runs alongside the slideshow without slowing it down, and changes the same
+`/etc/av-display.conf` file, so editing with nano still works too.
+
+It needs a password. The installer asks for one. To change it, use the page itself, or on the Pi:
+
+```bash
+sudo av-display --web-password
+```
+
+The page uses plain `http://` (not https), like most printers' and projectors' setup pages, so
+only use it on the school's own network. To turn it off:
+
+```bash
+sudo systemctl disable --now av-display-web
+```
+
 ## Settings
 
-Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-display`:
+Change them on the settings page (above), or edit with `sudo nano /etc/av-display.conf` and then
+run `sudo systemctl restart av-display`:
 
 | Setting | Default | |
 |---|---|---|
@@ -394,4 +425,5 @@ mogrify -resize 1920x1080\> *.jpg
 - `dashboard.py`: builds the dashboard from the sheets (installed in `/usr/local/lib/av-display/`)
 - `dashboard-template.xlsx`: a starter schedule to upload to Google Sheets
 - `dashboard-sample/`: the same examples as `.csv` files
+- `web.py`, `av-display-web.service`: the settings page (port 80)
 - `install.sh`: installs all of the above and the Pi settings

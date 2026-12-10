@@ -27,6 +27,7 @@
 #   sudo av-display --sync      copy the network folder now and show what happened (for testing)
 #   sudo av-display --weather   get the weather now and show it (for testing)
 #   sudo av-display --dashboard read the schedule sheets now and show what was found
+#   sudo av-display --web-password   set the password for the settings page (web.py)
 
 CONF=/etc/av-display.conf
 MEDIA_DIR=/home/pi/media
@@ -509,6 +510,10 @@ play_list() {   # plays the list once: each run of photos in one fbi, videos in 
     done
     [ ${#photos[@]} -gt 0 ] && show_images "${photos[@]}"
 }
+
+if [ "$1" = --web-password ]; then
+    exec python3 -I "$LIB/web.py" password
+fi
 
 if [ "$1" = --sync ]; then
     [ -n "$NETWORK_SHARE" ] || { echo "NETWORK_SHARE is not set in $CONF"; exit 1; }

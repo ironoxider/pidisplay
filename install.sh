@@ -9,7 +9,7 @@ HOME_DIR=$(getent passwd "$USER_NAME" | cut -d: -f6)
 
 echo "== Installing programs"
 apt-get update
-apt-get install -y fbi cifs-utils rsync
+apt-get install -y fbi cifs-utils rsync python3
 MODEL=$(tr -d '\0' </proc/device-tree/model 2>/dev/null)
 case "$MODEL" in
     *"Pi 4"*|*"Pi 5"*|*"Pi 400"*|*"Pi 500"*) NEW_PI=yes ;;
@@ -48,7 +48,7 @@ fi
 echo "== Installing AV Display"
 install -m 755 av-display.sh /usr/local/bin/av-display
 install -d /usr/local/lib/av-display /var/lib/av-display
-install -m 644 infobar.lua weather.py dashboard.py /usr/local/lib/av-display/
+install -m 644 infobar.lua weather.py dashboard.py web.py /usr/local/lib/av-display/
 if [ -f /etc/av-display.conf ]; then
     echo "Keeping your existing /etc/av-display.conf"
     if ! grep -q '^NETWORK_SHARE=' /etc/av-display.conf; then
@@ -106,8 +106,25 @@ grep -q 'consoleblank=0' "$CMDLINE" || sed -i '1 s/$/ consoleblank=0 logo.nologo
 
 echo "== Starting at power-on"
 install -m 644 av-display.service /etc/systemd/system/av-display.service
+install -m 644 av-display-web.service /etc/systemd/system/av-display-web.service
 systemctl daemon-reload
 systemctl enable av-display.service
+systemctl enable av-display-web.service
+systemctl restart av-display-web.service || true
+
+echo "== Settings page"
+if [ ! -f /etc/av-display-web.json ]; then
+    if [ -t 0 ]; then
+        echo "Choose a password for the settings page (at least 6 characters)."
+        until python3 -I /usr/local/lib/av-display/web.py password; do :; done
+    else
+        PW=$(tr -dc 'a-km-z2-9' </dev/urandom | head -c 10)
+        python3 -I /usr/local/lib/av-display/web.py password "$PW" >/dev/null
+        echo "Settings page password: $PW   (change it with: sudo av-display --web-password)"
+    fi
+fi
+ADDR=$(hostname -I 2>/dev/null | awk '{print $1}')
+echo "Settings page: http://${ADDR:-$(hostname).local}/  (or http://$(hostname).local/)"
 
 echo
 echo "Done. Put photos and videos in $HOME_DIR/media (or on a USB stick), then: sudo reboot"

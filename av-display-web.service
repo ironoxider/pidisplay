@@ -1,0 +1,15 @@
+# The settings page: http://<the Pi's address>/ (web.py). Installed by install.sh.
+# Turn it off with: sudo systemctl disable --now av-display-web
+[Unit]
+Description=AV Display settings page
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/av-display/web.py serve --port 80
+Restart=always
+RestartSec=5
+# Below the slideshow in priority, so it never slows the video down.
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

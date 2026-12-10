@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""AV Display settings page: open http://<the Pi's address>/ in a browser on the same network.
+
+Edits /etc/av-display.conf (the same file as `sudo nano /etc/av-display.conf`), uploads the
+Google key, tests the dashboard, shows the log, and restarts the slideshow. Password protected.
+
+  web.py serve [--port 80]     run the settings page (av-display-web.service does this)
+  web.py password [PASSWORD]   set the page's password (asks if not given)
+
+Written for Python 3.7+ (the Pi 1's Raspberry Pi OS Buster) and only uses the standard library.
+"""
+import argparse
+import getpass
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+CONF = os.environ.get("AV_CONF", "/etc/av-display.conf")
+PASSWORD_FILE = os.environ.get("AV_WEB_PASSWORD_FILE", "/etc/av-display-web.json")
+AV_DISPLAY = os.environ.get("AV_DISPLAY", "/usr/local/bin/av-display")
+STATE_DIR = os.environ.get("AV_STATE", "/var/lib/av-display")
+PREVIEW = os.path.join(STATE_DIR, "dashboard", "dashboard.png")
+SERVICE = "av-display"
+SESSION_HOURS = 12
+
+YESNO = ["yes", "no"]
+
+# (section, [(key, label, kind, help)]). kind: text, number, int, yesno, a list of choices,
+# lines (one per line, saved separated by spaces), password, zip.
+SETTINGS = [
+    ("Slideshow", [
+        ("MEDIA_DIR", "Folder on the Pi", "text", "Photos and videos on the Pi's SD card (sub-folders too). Shown in name order."),
+        ("IMAGE_SECONDS", "Seconds per photo", "int", "Videos always play to the end."),
+        ("SHUFFLE", "Random order", "yesno", ""),
+        ("USE_USB", "Show a USB stick when plugged in", "yesno", "Takes priority over everything else."),
+        ("USB_FOLDER", "Folder on the USB stick", "text", "The whole stick is used if there is no folder with this name."),
+    ]),
+    ("Network folder", [
+        ("NETWORK_SHARE", "Shared folder", "text", "Like //server/share/Lobby TV (\\\\server\\share also works). Empty = off."),
+        ("NETWORK_USER", "User name", "text", "Empty for a share anyone can open."),
+        ("NETWORK_PASSWORD", "Password", "password", "Leave empty to keep the current password."),
+        ("NETWORK_DOMAIN", "Windows domain", "text", "Usually empty."),
+        ("NETWORK_SYNC_MINUTES", "Check for changes every (minutes)", "int", ""),
+        ("NETWORK_OPTIONS", "Extra mount options", "text", "For an old NAS that won't connect, try vers=2.0"),
+    ]),
+    ("Dashboard", [
+        ("DASHBOARD", "Show the dashboard slide", "yesno", "Pi 3 B+, 4 or 5 on the current OS."),
+        ("DASHBOARD_TITLE", "Title", "text", "Shown at the top of the dashboard."),
+        ("DASHBOARD_SHEETS", "Google Sheets", "lines", "One link per line. Tabs: Bells, Lessons, Clubs, Sports, Events."),
+        ("DASHBOARD_CALENDARS", "Google Calendars", "lines", "One Calendar ID per line. Put sports: in front of a calendar of games."),
+        ("DASHBOARD_EVERY", "Show it after every (slides)", "int", ""),
+        ("DASHBOARD_BETWEEN_PERIODS", "Only the dashboard between periods", "yesno", ""),
+        ("DASHBOARD_NAMES", "Student names", ["initial", "first", "full"], "initial = Maya R., first = Maya, full = Maya Rodriguez"),
+        ("DASHBOARD_FETCH_MINUTES", "Read the sheets and calendars every (minutes)", "int", ""),
+    ]),
+    ("Clock and weather", [
+        ("INFO_BAR", "Date, time and weather strip on photos", "yesno", ""),
+        ("INFO_BAR_POSITION", "Strip position", ["bottom", "top"], ""),
+        ("CLOCK_24H", "24-hour clock", "yesno", "yes = 14:30, no = 2:30 PM"),
+        ("WEATHER_ZIP", "US ZIP code", "zip", "Empty = no weather."),
+        ("WEATHER_UNITS", "Units", ["F", "C"], ""),
+        ("WEATHER_LAT", "Latitude", "text", "Outside the US: leave the ZIP empty and give latitude and longitude."),
+        ("WEATHER_LON", "Longitude", "text", ""),
+        ("WEATHER_MINUTES", "Update the weather every (minutes)", "int", ""),
+    ]),
+    ("Web pages", [
+        ("PAGE_MINUTES", "Retake web page pictures every (minutes)", "int", "Web pages are .url files in the slideshow folder."),
+        ("PAGE_ZOOM", "Zoom", "number", "1.5 makes small text bigger."),
+    ]),
+    ("Advanced", [
+        ("PLAYER", "Player", ["auto", "mpv", "omxplayer"], "auto is right for almost every Pi."),
+        ("AUDIO", "Video sound (omxplayer)", ["hdmi", "local", "both"], ""),
+        ("MPV_OPTIONS", "Extra mpv options", "text", "e.g. --drm-connector=HDMI-A-2 for the second HDMI port, --video-rotate=90 for a portrait screen."),
+        ("GOOGLE_KEY_FILE", "Google key file", "text", ""),
+    ]),
+]
+ALL = {key: (label, kind) for _, items in SETTINGS for key, label, kind, _ in items}
+
+
+# ---------------------------------------------------------------- the settings file
+
+def read_settings():
+    """The values bash sees when av-display reads the file (quotes and all)."""
+    keys = " ".join(ALL)
+    script = ('set -a; . "$1" >/dev/null 2>&1; for k in ' + keys +
+              '; do printf "%s\\0%s\\0" "$k" "${!k}"; done')
+    out = subprocess.run(["bash", "-c", script, "bash", CONF], stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, timeout=10).stdout.decode("utf-8", "replace")
+    parts = out.split("\0")
+    return {parts[i]: parts[i + 1] for i in range(0, len(parts) - 1, 2)}
+
+
+def quote(value):
+    """A value for the bash settings file: bare if safe, otherwise in single quotes."""
+    if re.fullmatch(r"[A-Za-z0-9_./:@,+=%-]*", value):
+        return value
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s#'"]+)*"""
+
+
+def write_settings(changes):
+    """Change KEY=... lines in place (keeping comments); add missing keys at the end."""
+    with open(CONF, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    done = set()
+    for i, line in enumerate(lines):
+        m = re.match(r"^([A-Z_][A-Z0-9_]*)=(" + VALUE + r")(\s+#.*)?\s*$", line)
+        if m and m.group(1) in changes and m.group(1) not in done:
+            lines[i] = m.group(1) + "=" + quote(changes[m.group(1)]) + (m.group(3) or "")
+            done.add(m.group(1))
+    extra = [k + "=" + quote(v) for k, v in changes.items() if k not in done]
+    if extra:
+        while lines and lines[-1] == "":
+            lines.pop()
+        lines += ["", "# Added by the settings page"] + extra + [""]
+    tmp = CONF + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    os.chmod(tmp, 0o600)   # it can hold the network password
+    os.replace(tmp, CONF)
+
+
+def clean(key, raw):
+    """-> (value, error) for one form field."""
+    label, kind = ALL[key]
+    if kind == "lines":
+        value = " ".join(w for w in raw.split() if w)
+    else:
+        value = raw.strip()
+    if re.search(r"[\x00-\x1f\x7f]", value):
+        return None, label + ": unexpected characters"
+    if isinstance(kind, list):
+        if value not in kind:
+            return None, label + ": choose one of " + ", ".join(kind)
+    elif kind == "yesno":
+        if value not in YESNO:
+            return None, label + ": yes or no"
+    elif kind == "int":
+        if not re.fullmatch(r"\d{1,5}", value):
+            return None, label + ": a whole number"
+    elif kind == "number":
+        if not re.fullmatch(r"\d{1,3}(\.\d{1,3})?", value):
+            return None, label + ": a number like 1 or 1.5"
+    elif kind == "zip":
+        if value and not re.fullmatch(r"\d{5}", value):
+            return None, label + ": 5 digits, or empty"
+    if len(value) > 2000:
+        return None, label + ": too long"
+    return value, None
+
+
+# ---------------------------------------------------------------- password and sessions
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 200000).hex()
+    return {"salt": salt, "hash": digest}
+
+
+def check_password(password):
+    try:
+        with open(PASSWORD_FILE, encoding="utf-8") as f:
+            stored = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return hmac.compare_digest(hash_password(password, stored["salt"])["hash"], stored["hash"])
+
+
+def set_password(password):
+    tmp = PASSWORD_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(hash_password(password), f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, PASSWORD_FILE)
+
+
+SESSIONS = {}   # token -> (expires, csrf token)
+LOCK = threading.Lock()
+FAILS = {"count": 0, "until": 0}
+
+
+def new_session():
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    with LOCK:
+        now = time.time()
+        for t in [t for t, (exp, _) in SESSIONS.items() if exp < now]:
+            del SESSIONS[t]
+        SESSIONS[token] = (now + SESSION_HOURS * 3600, csrf)
+    return token
+
+
+# ---------------------------------------------------------------- things the page can do
+
+def run(cmd, timeout=180):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        return p.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        return "(still running after %d seconds; stopped)" % timeout
+    except OSError as e:
+        return str(e)
+
+
+def restart_slideshow():
+    run(["systemctl", "--no-block", "restart", SERVICE], timeout=20)
+
+
+def service_state():
+    return run(["systemctl", "is-active", SERVICE], timeout=10).strip() or "unknown"
+
+
+def recent_log(lines=60):
+    return run(["journalctl", "-u", SERVICE, "-n", str(lines), "--no-pager", "-o", "short"], timeout=20)
+
+
+def key_file(values):
+    return values.get("GOOGLE_KEY_FILE") or "/etc/av-display-google.json"
+
+
+def key_email(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("client_email", "")
+    except (OSError, ValueError):
+        return ""
+
+
+def save_key(path, text):
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return "That isn't a Google key file (it should be a .json file)."
+    if not isinstance(data, dict) or data.get("type") != "service_account" or \
+            not data.get("client_email") or not data.get("private_key"):
+        return "That .json file isn't a service account key (see the README)."
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return None
+
+
+def addresses():
+    try:
+        out = run(["hostname", "-I"], timeout=5).split()
+        return [a for a in out if ":" not in a] or out
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------- the page
+
+CSS = """
+:root { --bg:#f4f6f9; --card:#fff; --ink:#1b2430; --muted:#5e6b7a; --line:#dde3ea;
+        --accent:#1f5fae; --ok:#1f7a45; --bad:#b3261e; }
+* { box-sizing:border-box; }
+body { margin:0; font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+       background:var(--bg); color:var(--ink); }
+header { background:#14213d; color:#fff; padding:14px 20px; display:flex; align-items:center;
+         gap:16px; flex-wrap:wrap; }
+header h1 { font-size:20px; margin:0; flex:1; }
+header a { color:#cfe0ff; text-decoration:none; }
+main { max-width:860px; margin:0 auto; padding:20px 16px 60px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px;
+        margin-bottom:18px; }
+.card h2 { font-size:18px; margin:0 0 12px; }
+.row { display:grid; grid-template-columns:minmax(0,15em) minmax(0,1fr); gap:6px 16px;
+       padding:10px 0; border-top:1px solid var(--line); }
+.row:first-of-type { border-top:0; }
+.row label { font-weight:600; padding-top:7px; }
+.help { color:var(--muted); font-size:14px; margin-top:4px; }
+input[type=text], input[type=password], select, textarea { width:100%; font:inherit; padding:7px 10px;
+       border:1px solid #b9c3cf; border-radius:8px; background:#fff; color:inherit; }
+textarea { min-height:4.5em; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:14px; }
+button, .button { font:inherit; font-weight:600; padding:9px 16px; border-radius:8px; border:0;
+       background:var(--accent); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
+button.quiet { background:#e6ebf1; color:var(--ink); }
+.actions { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.sticky { position:sticky; bottom:0; background:var(--bg); padding:12px 0; border-top:1px solid var(--line); }
+.msg { padding:12px 16px; border-radius:10px; margin-bottom:18px; }
+.msg.ok { background:#e3f3e9; color:var(--ok); } .msg.bad { background:#fbe5e3; color:var(--bad); }
+pre { background:#0f1722; color:#d8e1ea; padding:14px; border-radius:10px; overflow:auto;
+      font-size:13px; max-height:32em; white-space:pre-wrap; word-break:break-word; }
+.status { display:flex; gap:24px; flex-wrap:wrap; }
+.status b { display:block; font-size:13px; color:var(--muted); font-weight:600; }
+.dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
+img.preview { width:100%; border-radius:8px; border:1px solid var(--line); }
+code { background:#eef2f6; padding:1px 5px; border-radius:4px; }
+@media (max-width:640px) { .row { grid-template-columns:1fr; } .row label { padding-top:0; } }
+"""
+
+
+def esc(s):
+    return html.escape(str(s), quote=True)
+
+
+def page(title, body, csrf=None):
+    nav = ('<a href="/">Settings</a><a href="/log">Log</a>'
+           '<form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{csrf}">'
+           '<button class="quiet" style="padding:5px 12px">Sign out</button></form>').replace("{csrf}", esc(csrf)) if csrf else ""
+    return ("<!doctype html><html lang=en><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<title>" + esc(title) + " – AV Display</title><style>" + CSS + "</style></head><body>"
+            "<header><h1>AV Display – " + esc(socket.gethostname()) + "</h1>" + nav + "</header>"
+            "<main>" + body + "</main></body></html>")
+
+
+def field(key, label, kind, help_text, value):
+    name = esc(key)
+    if kind == "yesno" or isinstance(kind, list):
+        choices = YESNO if kind == "yesno" else kind
+        if value not in choices:
+            choices = [value] + list(choices)
+        opts = "".join('<option%s>%s</option>' % (" selected" if c == value else "", esc(c)) for c in choices)
+        control = '<select id="%s" name="%s">%s</select>' % (name, name, opts)
+    elif kind == "lines":
+        control = '<textarea id="%s" name="%s" spellcheck=false>%s</textarea>' % (
+            name, name, esc("\n".join(value.split())))
+    elif kind == "password":
+        hint = "(a password is set)" if value else "(none)"
+        control = ('<input type=password id="%s" name="%s" autocomplete=new-password placeholder="%s">'
+                   % (name, name, esc(hint)))
+    else:
+        control = '<input type=text id="%s" name="%s" value="%s" spellcheck=false>' % (name, name, esc(value))
+    help_html = '<div class="help">%s</div>' % esc(help_text) if help_text else ""
+    return ('<div class="row"><label for="%s">%s</label><div>%s%s</div></div>'
+            % (name, esc(label), control, help_html))
+
+
+def settings_page(values, csrf, message=None, ok=True, output=None):
+    state = service_state()
+    colour = "var(--ok)" if state == "active" else "var(--bad)"
+    addr = ", ".join("http://" + a for a in addresses()) or "?"
+    body = ""
+    if message:
+        body += '<div class="msg %s">%s</div>' % ("ok" if ok else "bad", esc(message))
+    if output is not None:
+        body += '<div class="card"><h2>Result</h2><pre>%s</pre></div>' % esc(output)
+    body += ('<div class="card"><h2>Status</h2><div class="status">'
+             '<div><b>Slideshow</b><span class="dot" style="background:%s"></span>%s</div>'
+             '<div><b>This page</b>%s</div></div>'
+             '<div class="actions" style="margin-top:14px">'
+             '<form method="post" action="/restart"><input type=hidden name=csrf value="%s">'
+             '<button class="quiet">Restart the slideshow</button></form>'
+             '<form method="post" action="/sync"><input type=hidden name=csrf value="%s">'
+             '<button class="quiet">Copy the network folder now</button></form>'
+             '<form method="post" action="/check"><input type=hidden name=csrf value="%s">'
+             '<button class="quiet">Test the dashboard sheets and calendars</button></form>'
+             '</div></div>') % (colour, esc(state), esc(addr), csrf, csrf, csrf)
+    if os.path.exists(PREVIEW):
+        body += ('<div class="card"><h2>Dashboard right now</h2><img class="preview" src="/preview.png?%d" '
+                 'alt="The dashboard slide"></div>') % int(os.path.getmtime(PREVIEW))
+    body += '<form method="post" action="/save"><input type=hidden name=csrf value="%s">' % csrf
+    for section, items in SETTINGS:
+        body += '<div class="card"><h2>%s</h2>' % esc(section)
+        for key, label, kind, help_text in items:
+            body += field(key, label, kind, help_text, values.get(key, ""))
+        body += "</div>"
+    body += ('<div class="sticky actions"><button>Save and restart the slideshow</button>'
+             '<span class="help">The screen goes dark for a few seconds while it restarts.</span></div></form>')
+    email = key_email(key_file(values))
+    body += ('<div class="card"><h2>Google key (for the dashboard)</h2>'
+             '<p>%s</p>'
+             '<form method="post" action="/key" id="keyform"><input type=hidden name=csrf value="%s">'
+             '<input type=file accept=".json,application/json" id="keyfile">'
+             '<textarea name="key" id="keytext" hidden></textarea>'
+             '<div class="actions" style="margin-top:10px"><button>Upload key</button></div></form>'
+             '<script>document.getElementById("keyfile").onchange=function(e){var f=e.target.files[0];'
+             'if(!f)return;var r=new FileReader();r.onload=function(){document.getElementById("keytext").value=r.result};'
+             'r.readAsText(f)};</script></div>') % (
+        ("Key installed. Share each sheet and calendar with <code>%s</code>." % esc(email)) if email
+        else "No key yet. Create one as described in the README, then choose the .json file here.", csrf)
+    body += ('<div class="card"><h2>Password for this page</h2>'
+             '<form method="post" action="/password"><input type=hidden name=csrf value="%s">'
+             '<div class="row"><label for=p1>New password</label><div><input type=password id=p1 name=p1 autocomplete=new-password></div></div>'
+             '<div class="row"><label for=p2>Again</label><div><input type=password id=p2 name=p2 autocomplete=new-password></div></div>'
+             '<div class="actions"><button class="quiet">Change password</button></div></form></div>') % csrf
+    return page("Settings", body, csrf)
+
+
+def login_page(message=None):
+    body = '<div class="card" style="max-width:420px;margin:40px auto"><h2>Sign in</h2>'
+    if not os.path.exists(PASSWORD_FILE):
+        body += ("<p>No password has been set for this page yet. On the Pi, run "
+                 "<code>sudo av-display --web-password</code>.</p></div>")
+        return page("Sign in", body)
+    if message:
+        body += '<div class="msg bad">%s</div>' % esc(message)
+    body += ('<form method="post" action="/login"><p><input type=password name=password autofocus '
+             'autocomplete=current-password placeholder="Password"></p><button>Sign in</button></form></div>')
+    return page("Sign in", body)
+
+
+# ---------------------------------------------------------------- the web server
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "AVDisplay"
+
+    def log_message(self, fmt, *args):   # quiet: only errors go to the log
+        pass
+
+    def session(self):
+        cookie = self.headers.get("Cookie", "")
+        m = re.search(r"(?:^|;\s*)avd=([A-Za-z0-9_-]+)", cookie)
+        if not m:
+            return None, None
+        with LOCK:
+            item = SESSIONS.get(m.group(1))
+        if not item or item[0] < time.time():
+            return None, None
+        return m.group(1), item[1]
+
+    def send(self, body, status=200, ctype="text/html; charset=utf-8", headers=()):
+        data = body if isinstance(body, bytes) else body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def redirect(self, where, headers=()):
+        self.send(b"", 303, headers=[("Location", where)] + list(headers))
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        token, csrf = self.session()
+        if not token:
+            return self.send(login_page())
+        if path == "/":
+            return self.send(settings_page(read_settings(), csrf))
+        if path == "/log":
+            body = ('<div class="card"><h2>Slideshow log (newest at the bottom)</h2><pre>%s</pre>'
+                    '<a class="button quiet" href="/log" style="background:#e6ebf1;color:inherit">Refresh</a></div>'
+                    % esc(recent_log()))
+            return self.send(page("Log", body, csrf))
+        if path == "/preview.png" and os.path.exists(PREVIEW):
+            with open(PREVIEW, "rb") as f:
+                return self.send(f.read(), ctype="image/png")
+        self.send(b"Not found", 404, ctype="text/plain")
+
+    def form(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 200000:
+            return None
+        data = parse_qs(self.rfile.read(length).decode("utf-8", "replace"), keep_blank_values=True)
+        return {k: v[0] for k, v in data.items()}
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        form = self.form()
+        if form is None:
+            return self.send(b"Too large", 413, ctype="text/plain")
+        if path == "/login":
+            if time.time() < FAILS["until"]:
+                return self.send(login_page("Too many tries. Wait a minute and try again."))
+            if check_password(form.get("password", "")):
+                FAILS["count"] = 0
+                cookie = "avd=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d" % (new_session(), SESSION_HOURS * 3600)
+                return self.redirect("/", [("Set-Cookie", cookie)])
+            FAILS["count"] += 1
+            if FAILS["count"] >= 5:
+                FAILS["count"], FAILS["until"] = 0, time.time() + 60
+            time.sleep(1)
+            return self.send(login_page("Wrong password."), 401)
+        token, csrf = self.session()
+        if not token or not hmac.compare_digest(form.get("csrf", ""), csrf):
+            return self.redirect("/")
+        values = read_settings()
+        if path == "/logout":
+            with LOCK:
+                SESSIONS.pop(token, None)
+            return self.redirect("/", [("Set-Cookie", "avd=; Path=/; Max-Age=0")])
+        if path == "/save":
+            changes, errors = {}, []
+            for key in ALL:
+                if key not in form:
+                    continue
+                if ALL[key][1] == "password" and form[key] == "":
+                    continue   # empty = keep the current password
+                value, err = clean(key, form[key])
+                if err:
+                    errors.append(err)
+                elif value != values.get(key, ""):
+                    changes[key] = value
+            if errors:
+                merged = dict(values)
+                merged.update({k: form[k] for k in form if k in ALL and ALL[k][1] != "password"})
+                return self.send(settings_page(merged, csrf, "Not saved: " + "; ".join(errors), ok=False))
+            if not changes:
+                return self.send(settings_page(values, csrf, "Nothing was changed."))
+            write_settings(changes)
+            restart_slideshow()
+            names = ", ".join(ALL[k][0] for k in changes)
+            return self.send(settings_page(read_settings(), csrf, "Saved (%s). The slideshow is restarting." % names))
+        if path == "/restart":
+            restart_slideshow()
+            return self.send(settings_page(values, csrf, "The slideshow is restarting."))
+        if path == "/sync":
+            out = run([AV_DISPLAY, "--sync"], timeout=600)
+            return self.send(settings_page(values, csrf, "Network folder copied.", output=out))
+        if path == "/check":
+            out = run([AV_DISPLAY, "--dashboard"], timeout=180)
+            return self.send(settings_page(values, csrf, output=out))
+        if path == "/key":
+            err = save_key(key_file(values), form.get("key", ""))
+            if err:
+                return self.send(settings_page(values, csrf, err, ok=False))
+            restart_slideshow()
+            return self.send(settings_page(values, csrf, "Google key saved. The slideshow is restarting."))
+        if path == "/password":
+            p1, p2 = form.get("p1", ""), form.get("p2", "")
+            if len(p1) < 6:
+                return self.send(settings_page(values, csrf, "Use at least 6 characters.", ok=False))
+            if p1 != p2:
+                return self.send(settings_page(values, csrf, "The two passwords are different.", ok=False))
+            set_password(p1)
+            return self.send(settings_page(values, csrf, "Password changed."))
+        self.send(b"Not found", 404, ctype="text/plain")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd")
+    s = sub.add_parser("serve")
+    s.add_argument("--port", type=int, default=80)
+    s.add_argument("--bind", default="")
+    w = sub.add_parser("password")
+    w.add_argument("password", nargs="?")
+    args = p.parse_args()
+    if args.cmd == "password":
+        pw = args.password
+        if pw is None:
+            pw = getpass.getpass("New password for the settings page: ")
+            if pw != getpass.getpass("Again: "):
+                sys.exit("The two passwords are different.")
+        if len(pw) < 6:
+            sys.exit("Use at least 6 characters.")
+        set_password(pw)
+        print("Password set. Open http://%s/ in a browser." % (addresses() or [socket.gethostname()])[0])
+    elif args.cmd == "serve":
+        ThreadingHTTPServer.daemon_threads = True
+        ThreadingHTTPServer((args.bind, args.port), Handler).serve_forever()
+    else:
+        p.print_help()
+
+
+if __name__ == "__main__":
+    main()
