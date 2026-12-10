@@ -97,6 +97,8 @@ network folder and other settings stay as they are. Afterwards you can delete th
   New files are picked up at the end of the current pass.
 - **Network folder:** point the Pi at a shared folder on a server (see *Network folder* below). Every
   2 minutes it copies any changes onto its SD card and shows them. Several Pis can share one folder.
+- **Settings page:** open the Pi's address in a browser, go to **Photos and videos** and drag files
+  in. They are shown along with the network folder (see *Settings page* below).
 - **Copy to the Pi directly:** copy files into `/home/pi/media` with WinSCP / Cyberduck / `scp`
   (host `pi@<pi-name>.local`). Changes show on the next pass.
 - **Order:** files play in name order, including sub-folders. Number them: `01-welcome.jpg`,
@@ -318,6 +320,14 @@ The page has every setting below with an explanation, and buttons to:
 - **Copy the network folder now.**
 - **Upload the Google key**, and see the email address to share sheets and calendars with.
 - See **the dashboard as it is right now**, and the slideshow's **log**.
+- **Add photos and videos** (the "Photos and videos" tab): drag files onto the page, or choose
+  them, and delete them again. Handy for anyone who can't reach the network folder.
+
+Files added on the page are kept on the Pi (in `/var/lib/av-display/uploads`) and shown
+**along with** the network folder, or the folder on the Pi if there is no network folder.
+Everything is mixed together in name order, so `01-...`, `02-...` numbering works across both.
+The network folder's copying never touches them. A plugged-in USB stick still replaces
+everything, as before. On a Pi 1 B+, videos still need to be converted first (see below).
 
 It runs alongside the slideshow without slowing it down, and changes the same
 `/etc/av-display.conf` file, so editing with nano still works too.

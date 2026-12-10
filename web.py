@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """AV Display settings page: open http://<the Pi's address>/ in a browser on the same network.
 
-Edits /etc/av-display.conf (the same file as `sudo nano /etc/av-display.conf`), uploads the
-Google key, tests the dashboard, shows the log, and restarts the slideshow. Password protected.
+Edits /etc/av-display.conf (the same file as `sudo nano /etc/av-display.conf`), adds photos and
+videos (to /var/lib/av-display/uploads, shown along with the rest), uploads the Google key, tests the dashboard, shows the log, and restarts the slideshow. Password protected.
 
   web.py serve [--port 80]     run the settings page (av-display-web.service does this)
   web.py password [PASSWORD]   set the page's password (asks if not given)
@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -31,6 +32,12 @@ PASSWORD_FILE = os.environ.get("AV_WEB_PASSWORD_FILE", "/etc/av-display-web.json
 AV_DISPLAY = os.environ.get("AV_DISPLAY", "/usr/local/bin/av-display")
 STATE_DIR = os.environ.get("AV_STATE", "/var/lib/av-display")
 PREVIEW = os.path.join(STATE_DIR, "dashboard", "dashboard.png")
+UPLOAD_DIR = os.path.join(STATE_DIR, "uploads")
+IMAGE_EXT = {"jpg", "jpeg", "png", "gif", "bmp"}
+VIDEO_EXT = {"mp4", "m4v", "mov", "mkv", "avi", "h264", "mpg", "mpeg", "webm"}
+PAGE_EXT = {"url"}
+MAX_UPLOAD = 8 * 1024 ** 3      # 8 GB per file
+KEEP_FREE = 300 * 1024 ** 2     # leave this much space on the SD card
 SERVICE = "av-display"
 SESSION_HOURS = 12
 
@@ -262,6 +269,35 @@ def addresses():
         return []
 
 
+def upload_name(name):
+    """A safe file name for an upload, or None if it isn't a photo, video or .url file."""
+    name = os.path.basename(name.replace("\\", "/")).strip()
+    name = re.sub(r"[^A-Za-z0-9 ._()&,'+-]", "_", name).lstrip(". ")[:150]
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in IMAGE_EXT | VIDEO_EXT | PAGE_EXT:
+        return None
+    return name
+
+
+def uploads():
+    try:
+        names = sorted(n for n in os.listdir(UPLOAD_DIR) if not n.startswith(".") and upload_name(n) == n)
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        st = os.stat(os.path.join(UPLOAD_DIR, n))
+        out.append((n, st.st_size, st.st_mtime))
+    return out
+
+
+def size_text(n):
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return ("%d %s" % (n, unit)) if unit == "bytes" else ("%.1f %s" % (n, unit))
+        n /= 1024.0
+
+
 # ---------------------------------------------------------------- the page
 
 CSS = """
@@ -297,6 +333,16 @@ pre { background:#0f1722; color:#d8e1ea; padding:14px; border-radius:10px; overf
       font-size:13px; max-height:32em; white-space:pre-wrap; word-break:break-word; }
 .status { display:flex; gap:24px; flex-wrap:wrap; }
 .status b { display:block; font-size:13px; color:var(--muted); font-weight:600; }
+.files { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:14px; }
+.file { border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; }
+.file .thumb { height:110px; background:#e9eef4 center/cover no-repeat; display:flex; align-items:center;
+               justify-content:center; font-size:34px; color:var(--muted); }
+.file .info { padding:8px 10px; font-size:13px; word-break:break-all; }
+.file form { padding:0 10px 10px; } .file button { padding:5px 10px; font-size:13px; }
+.drop { border:2px dashed #9fb2c8; border-radius:12px; padding:28px; text-align:center; color:var(--muted); }
+.drop.over { background:#e7f0fb; border-color:var(--accent); }
+.bar { height:8px; background:#e6ebf1; border-radius:4px; overflow:hidden; margin-top:4px; }
+.bar div { height:100%; width:0; background:var(--accent); }
 .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; }
 img.preview { width:100%; border-radius:8px; border:1px solid var(--line); }
 code { background:#eef2f6; padding:1px 5px; border-radius:4px; }
@@ -309,7 +355,7 @@ def esc(s):
 
 
 def page(title, body, csrf=None):
-    nav = ('<a href="/">Settings</a><a href="/log">Log</a>'
+    nav = ('<a href="/">Settings</a><a href="/media">Photos and videos</a><a href="/log">Log</a>'
            '<form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{csrf}">'
            '<button class="quiet" style="padding:5px 12px">Sign out</button></form>').replace("{csrf}", esc(csrf)) if csrf else ""
     return ("<!doctype html><html lang=en><head><meta charset=utf-8>"
@@ -392,6 +438,90 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
     return page("Settings", body, csrf)
 
 
+def media_page(csrf, message=None, ok=True):
+    values = read_settings()
+    if values.get("NETWORK_SHARE"):
+        where = "the network folder (%s)" % values["NETWORK_SHARE"]
+    else:
+        where = "the folder on the Pi (%s)" % (values.get("MEDIA_DIR") or "?")
+    body = ""
+    if message:
+        body += '<div class="msg %s">%s</div>' % ("ok" if ok else "bad", esc(message))
+    try:
+        free = shutil.disk_usage(STATE_DIR).free
+    except OSError:
+        free = 0
+    body += ('<div class="card"><h2>Add photos and videos</h2>'
+             '<p>Files added here are shown along with %s, mixed in by name, so you can number them '
+             '(01-welcome.jpg) to set the order. A plugged-in USB stick still replaces everything. A file '
+             'with the same name as one already here replaces it. New files appear within a minute.</p>'
+             '<div class="drop" id="drop">Drag photos and videos here, or '
+             '<label style="color:var(--accent);cursor:pointer;font-weight:600">choose files'
+             '<input type=file id=pick multiple hidden accept="image/*,video/*,.url,.mkv,.h264"></label>'
+             '<div class="help">Photos (jpg, png, gif), videos (mp4, mov, mkv, ...) and .url web pages. '
+             '%s free on the Pi.</div></div><div id="progress"></div></div>') % (esc(where), esc(size_text(free)))
+    files = uploads()
+    body += '<div class="card"><h2>Added here (%d)</h2>' % len(files)
+    if not files:
+        body += '<p class="help">Nothing yet.</p>'
+    else:
+        body += '<div class="files">'
+        for name, size, mtime in files:
+            ext = name.rsplit(".", 1)[-1].lower()
+            if ext in IMAGE_EXT:
+                thumb = '<div class="thumb" style="background-image:url(\'/file/%s?%d\')"></div>' % (
+                    esc(quote_url(name)), int(mtime))
+            else:
+                thumb = '<div class="thumb">%s</div>' % ("&#9654;" if ext in VIDEO_EXT else "&#127760;")
+            body += ('<div class="file">%s<div class="info"><b>%s</b><br>%s</div>'
+                     '<form method="post" action="/delete" onsubmit="return confirm(\'Delete %s?\')">'
+                     '<input type=hidden name=csrf value="%s"><input type=hidden name=name value="%s">'
+                     '<button class="quiet">Delete</button></form></div>') % (
+                thumb, esc(name), esc(size_text(size)), esc(name.replace("'", "")), csrf, esc(name))
+        body += "</div>"
+    body += "</div>"
+    body += """<script>
+var csrf = %s, queue = [], busy = false;
+function add(list) { for (var i = 0; i < list.length; i++) queue.push(list[i]); next(); }
+function next() {
+  if (busy) return;
+  var f = queue.shift();
+  if (!f) { location.reload(); return; }
+  busy = true;
+  var row = document.createElement('div');
+  row.innerHTML = '<div class="help"></div><div class="bar"><div></div></div>';
+  row.firstChild.textContent = f.name;
+  document.getElementById('progress').appendChild(row);
+  var x = new XMLHttpRequest();
+  x.open('POST', '/upload?name=' + encodeURIComponent(f.name));
+  x.setRequestHeader('X-CSRF', csrf);
+  x.upload.onprogress = function (e) {
+    if (e.lengthComputable) row.lastChild.firstChild.style.width = (100 * e.loaded / e.total) + '%%';
+  };
+  x.onloadend = function () {
+    busy = false;
+    if (x.status !== 200) {
+      row.firstChild.textContent = f.name + ': ' + (x.responseText || 'upload failed');
+      row.firstChild.style.color = 'var(--bad)';
+      queue.length ? next() : null;
+    } else { next(); }
+  };
+  x.send(f);
+}
+var drop = document.getElementById('drop');
+document.getElementById('pick').onchange = function (e) { add(e.target.files); };
+drop.ondragover = function (e) { e.preventDefault(); drop.className = 'drop over'; };
+drop.ondragleave = function () { drop.className = 'drop'; };
+drop.ondrop = function (e) { e.preventDefault(); drop.className = 'drop'; add(e.dataTransfer.files); };
+</script>""" % json.dumps(csrf)
+    return page("Photos and videos", body, csrf)
+
+
+def quote_url(name):
+    from urllib.parse import quote as q
+    return q(name)
+
+
 def login_page(message=None):
     body = '<div class="card" style="max-width:420px;margin:40px auto"><h2>Sign in</h2>'
     if not os.path.exists(PASSWORD_FILE):
@@ -452,6 +582,17 @@ class Handler(BaseHTTPRequestHandler):
                     '<a class="button quiet" href="/log" style="background:#e6ebf1;color:inherit">Refresh</a></div>'
                     % esc(recent_log()))
             return self.send(page("Log", body, csrf))
+        if path == "/media":
+            return self.send(media_page(csrf))
+        if path.startswith("/file/"):
+            from urllib.parse import unquote
+            name = unquote(path[len("/file/"):])
+            full = os.path.join(UPLOAD_DIR, name)
+            if upload_name(name) == name and name.rsplit(".", 1)[-1].lower() in IMAGE_EXT and os.path.isfile(full):
+                ext = name.rsplit(".", 1)[-1].lower()
+                ctype = {"jpg": "image/jpeg", "jpeg": "image/jpeg"}.get(ext, "image/" + ext)
+                with open(full, "rb") as f:
+                    return self.send(f.read(), ctype=ctype)
         if path == "/preview.png" and os.path.exists(PREVIEW):
             with open(PREVIEW, "rb") as f:
                 return self.send(f.read(), ctype="image/png")
@@ -465,7 +606,10 @@ class Handler(BaseHTTPRequestHandler):
         return {k: v[0] for k, v in data.items()}
 
     def do_POST(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
+        if path == "/upload":
+            return self.upload(url)
         form = self.form()
         if form is None:
             return self.send(b"Too large", 413, ctype="text/plain")
@@ -511,6 +655,13 @@ class Handler(BaseHTTPRequestHandler):
             restart_slideshow()
             names = ", ".join(ALL[k][0] for k in changes)
             return self.send(settings_page(read_settings(), csrf, "Saved (%s). The slideshow is restarting." % names))
+        if path == "/delete":
+            name = form.get("name", "")
+            full = os.path.join(UPLOAD_DIR, name)
+            if upload_name(name) == name and os.path.isfile(full):
+                os.remove(full)
+                return self.send(media_page(csrf, "Deleted %s." % name))
+            return self.send(media_page(csrf, "Couldn't find %s." % name, ok=False))
         if path == "/restart":
             restart_slideshow()
             return self.send(settings_page(values, csrf, "The slideshow is restarting."))
@@ -535,6 +686,55 @@ class Handler(BaseHTTPRequestHandler):
             set_password(p1)
             return self.send(settings_page(values, csrf, "Password changed."))
         self.send(b"Not found", 404, ctype="text/plain")
+
+
+def upload(self, url):
+    """POST /upload?name=FILE with the file as the body (sent by the page's script)."""
+    def fail(status, text):
+        self.close_connection = True   # the rest of the body is not read
+        return self.send(text, status, ctype="text/plain; charset=utf-8")
+    token, csrf = self.session()
+    if not token or not hmac.compare_digest(self.headers.get("X-CSRF", ""), csrf):
+        return fail(403, "Signed out: reload the page and sign in again.")
+    raw = parse_qs(url.query).get("name", [""])[0]
+    name = upload_name(raw)
+    if not name:
+        return fail(400, "Only photos, videos and .url files can be added.")
+    try:
+        length = int(self.headers.get("Content-Length") or -1)
+    except ValueError:
+        length = -1
+    if length < 0:
+        return fail(411, "Missing file size.")
+    if length > MAX_UPLOAD:
+        return fail(413, "Too big (8 GB at most).")
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    if shutil.disk_usage(UPLOAD_DIR).free - length < KEEP_FREE:
+        return fail(507, "Not enough space left on the Pi's SD card.")
+    tmp = os.path.join(UPLOAD_DIR, "." + name + ".part")   # hidden: not shown until complete
+    left = length
+    try:
+        with open(tmp, "wb") as f:
+            while left > 0:
+                chunk = self.rfile.read(min(left, 1024 * 1024))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        if left:
+            raise IOError("the upload was cut off")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(UPLOAD_DIR, name))
+    except (IOError, OSError) as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return fail(500, "Upload failed: %s" % e)
+    self.send("ok", ctype="text/plain")
+
+
+Handler.upload = upload
 
 
 def main():

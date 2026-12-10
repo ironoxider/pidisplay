@@ -75,6 +75,7 @@ STATE_DIR=/var/lib/av-display
 RUN_DIR=/run/av-display
 WEATHER_FILE=$RUN_DIR/weather.txt
 PAGES_DIR=$STATE_DIR/pages
+UPLOAD_DIR=$STATE_DIR/uploads   # added on the settings page (web.py); shown with the rest
 DASH_DIR=$STATE_DIR/dashboard
 DASH_HTML=$RUN_DIR/dashboard.html
 DASH_PNG=$DASH_DIR/dashboard.png
@@ -339,7 +340,7 @@ run_mpv() {
     [ "$DASHBOARD" = yes ] && pause=10   # notice the start of passing time quickly
     while true; do
         folder=$(pick_folder)
-        mapfile -t files < <(list_media "$folder")
+        mapfile -t files < <(media_for "$folder")
         if [ ${#files[@]} -eq 0 ] && { [ "$DASHBOARD" != yes ] || [ ! -s "$DASH_PNG" ]; }; then
             stop_mpv; running_list=
             if [ "$DASHBOARD" = yes ]; then
@@ -487,6 +488,15 @@ pick_folder() {
     echo "$MEDIA_DIR"
 }
 
+media_for() {   # media_for FOLDER -> its files plus the uploaded ones, all in name order
+    # Uploads are shown with the network folder or MEDIA_DIR; a USB stick still replaces all.
+    if [ "${1#"$USB_MOUNT"}" = "$1" ] && [ -d "$UPLOAD_DIR" ] && [ "$1" != "$UPLOAD_DIR" ]; then
+        { list_media "$1"; list_media "$UPLOAD_DIR"; } | awk -F/ '{ print $NF "\t" $0 }' | sort | cut -f2-
+    else
+        list_media "$1"
+    fi
+}
+
 list_media() {
     local f
     find "$1" -type f ! -name '.*' 2>/dev/null | sort | while IFS= read -r f; do
@@ -551,7 +561,7 @@ run_classic() {
     while true; do
         folder=$(pick_folder)
         # Web pages (.url) need a Pi 4/5; skip them here.
-        mapfile -t files < <(list_media "$folder" | grep -vi '\.url$')
+        mapfile -t files < <(media_for "$folder" | grep -vi '\.url$')
         if [ ${#files[@]} -eq 0 ]; then
             stop_image; LOOP_LIST=
             log "no photos or videos in $folder; checking again in 30 seconds"
