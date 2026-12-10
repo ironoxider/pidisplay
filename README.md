@@ -188,7 +188,7 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
   shown until the bell (`DASHBOARD_BETWEEN_PERIODS`).
 - **Before school:** the whole day. **After school:** tomorrow's lessons and tonight's events.
   **Weekends and "No School" days:** when school is back and what's coming up.
-- **Today:** the day's events, assemblies, clubs and games, in time order. Finished ones drop off.
+- **Today:** the day's events, assemblies, clubs and games (from the sheet or Google Calendar), in time order. Finished ones drop off.
 - **Weather:** now, the next hours and 5 days, for `WEATHER_ZIP`.
 
 The rest of the time it is shown first and then after every `DASHBOARD_EVERY` photos/videos. With
@@ -198,8 +198,12 @@ The rest of the time it is shown first and then after every `DASHBOARD_EVERY` ph
 
 Make one Google Sheet (or several, e.g. one the music department keeps and one the office keeps)
 with tabs named **Bells**, **Lessons**, **Clubs**, **Sports**, **Events**. Any you don't need can be
-left out. The easiest start: upload `dashboard-template.xlsx` to Google Drive and open it with
-Google Sheets (File > Save as Google Sheets). It is filled in with examples to replace.
+left out: if events and games are in Google Calendar, leave out Sports and Events and see
+"Events and sports from Google Calendar" below.
+
+The easiest start: upload `dashboard-template.xlsx` to Google Drive, open it, and click
+**File > Save as Google Sheets**. Use that new copy: the Pi can only read a real Google Sheet,
+not the uploaded `.xlsx` file. It is filled in with examples to replace.
 
 The first row of each tab holds the column names. Their order doesn't matter, and similar names
 work (`Student`/`Name`, `Room`/`Location`, ...):
@@ -263,6 +267,44 @@ shared with it. No one's password is stored on the Pi.
 `sudo av-display --dashboard` lists the tabs and rows it found, or says what is wrong
 (e.g. "is it shared with av-display@...?").
 
+### Events and sports from Google Calendar
+
+If events and games are already kept in Google Calendar, the dashboard can read them from there
+instead of the Events and Sports tabs (or as well as them). It reads the next two weeks, including
+repeating events, every `DASHBOARD_FETCH_MINUTES`. It uses the same service account as the sheet,
+so do the steps above first (you can skip sharing a sheet if you only use calendars).
+
+1. In the Cloud project from step 1 above: **APIs & Services > Library**, search for
+   **Google Calendar API** and click **Enable**.
+2. In Google Calendar, for each calendar: hover over it in the left list, click the three dots,
+   then **Settings and sharing**.
+   - Under **Share with specific people or groups**, click **Add people and groups**, paste the
+     service account's email, and choose **See all event details**.
+   - Further down, under **Integrate calendar**, copy the **Calendar ID**
+     (like `abc123...@group.calendar.google.com`, or an email address for a person's calendar).
+3. Put the IDs in `/etc/av-display.conf`, separated by spaces. Put `sports:` in front of a
+   calendar of games so they get the green "Sports" label (a calendar whose name contains
+   "Sports" or "Athletics" is picked up anyway):
+
+   ```
+   DASHBOARD_CALENDARS="events@yourschool.org sports:abc123@group.calendar.google.com"
+   ```
+
+4. Check with `sudo av-display --dashboard`, then `sudo systemctl restart av-display`.
+
+What shows up:
+- **Events with a time** appear on the "Today" list at that time. **All-day events** show as
+  "All day", and one that runs over several days shows on each of them.
+- **An all-day event called "No School ...", "... Holiday", "... Break" or "School Closed"**
+  makes that day a day off: no lessons or weekly clubs, and the screen says when school is back.
+- The event's title and location are shown. Descriptions are not.
+- Private events, and calendars shared as "free/busy" only, are skipped (they have no title).
+
+If Google says the calendar can't be shared outside the school, a Workspace admin needs to allow
+sharing calendars externally (Admin console > Apps > Google Workspace > Calendar > Sharing
+settings), at least for that calendar's owner. The Pi's clock and time zone must be right as well
+(they are if the bell times are right).
+
 ## Settings
 
 Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-display`:
@@ -293,6 +335,7 @@ Edit with `sudo nano /etc/av-display.conf`, then `sudo systemctl restart av-disp
 | `DASHBOARD` | `yes` | The "Today" dashboard slide (Pi 3 B+, 4, 5) |
 | `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
 | `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |
+| `DASHBOARD_CALENDARS` | *(empty)* | Google Calendar IDs with events and games; `sports:` in front of a calendar of games |
 | `GOOGLE_KEY_FILE` | `/etc/av-display-google.json` | Service account key for reading the sheets |
 | `DASHBOARD_EVERY` | `4` | Show the dashboard after every this many photos/videos |
 | `DASHBOARD_BETWEEN_PERIODS` | `yes` | Only the dashboard during passing time |

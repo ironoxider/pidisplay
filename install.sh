@@ -69,6 +69,12 @@ if [ -f /etc/av-display.conf ]; then
         sed -n '/^# ---- Dashboard/,/^# ---- Network/{/^# ---- Network/!p}' av-display.conf \
             >>/etc/av-display.conf
         echo "Added the dashboard settings to /etc/av-display.conf"
+    elif ! grep -q '^DASHBOARD_CALENDARS=' /etc/av-display.conf; then
+        # Added later: put it after DASHBOARD_SHEETS.
+        sed -n '/^# Google Calendars/,/^DASHBOARD_CALENDARS=/p' av-display.conf >/tmp/av-cal.$$
+        sed -i '/^DASHBOARD_SHEETS=/r /tmp/av-cal.'$$ /etc/av-display.conf
+        rm -f /tmp/av-cal.$$
+        echo "Added the Google Calendar setting to /etc/av-display.conf"
     fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf

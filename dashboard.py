@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""AV Display "Today" dashboard: what is happening now, from Google Sheets, plus the weather.
+"""AV Display "Today" dashboard: what is happening now, from Google Sheets and Google Calendar,
+plus the weather.
 
 Reads tabs from one or more Google Sheets (or, for testing, folders of .csv files). A tab is
 recognised by its name, so any sheet can hold any of them:
@@ -9,6 +10,10 @@ recognised by its name, so any sheet can hold any of them:
   Clubs    Day | Period (or Time) | Club | Room | Advisor
   Sports   Date | Time | Team | Opponent | Location
   Events   Date | Start | End | Event | Location     assemblies, picture day, "No school", ...
+
+A Google Calendar can be a source too ("calendar:ID", or "calendar:sports:ID" to say what it
+holds). Its events become Events rows (or Sports rows, if its name says sports/athletics),
+for the next two weeks; an all-day event over several days counts on each of them.
 
 Day/Date can be a date (12/9/2026, 2026-12-09, Dec 9) or weekdays (Mon, Tue/Thu, MWF,
 Daily). Times like 10:05, 10:05 AM, 3pm, 3:00-4:30 are fine; a time from 1:00 to 6:59 with
@@ -33,6 +38,8 @@ import sys
 import time
 
 SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
+CALENDAR_API = "https://www.googleapis.com/calendar/v3/calendars"
+CALENDAR_DAYS = 15   # how far ahead calendars are read
 
 # Tab name -> kind (first match wins).
 KINDS = [
@@ -85,8 +92,8 @@ def sheet_id(source):
     return m.group(1) if m else source
 
 
-def fetch_google(source, key_file):
-    """-> (title, {tab: rows}) for one spreadsheet, read with a service account (read-only)."""
+def google_session(key_file, scope):
+    """-> (session, service account email), read-only, with the service account key."""
     if not os.path.isfile(key_file):
         raise RuntimeError(f"no Google key file at {key_file} (see 'Letting the Pi read the "
                            "sheet' in the README)")
@@ -98,14 +105,19 @@ def fetch_google(source, key_file):
                            "python3-requests")
 
     creds = service_account.Credentials.from_service_account_file(
-        key_file, scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
-    session = AuthorizedSession(creds)
+        key_file, scopes=[f"https://www.googleapis.com/auth/{scope}"])
+    return AuthorizedSession(creds), creds.service_account_email
+
+
+def fetch_google(source, key_file):
+    """-> (title, {tab: rows}) for one spreadsheet, read with a service account (read-only)."""
+    session, email = google_session(key_file, "spreadsheets.readonly")
     sid = sheet_id(source)
     meta = session.get(f"{SHEETS_API}/{sid}", timeout=30,
                        params={"fields": "properties.title,sheets.properties.title"})
     if meta.status_code in (403, 404):
         raise RuntimeError(f"can't open the sheet (HTTP {meta.status_code}): is it shared with "
-                           f"{creds.service_account_email}?")
+                           f"{email}? (It must be a Google Sheet, not an .xlsx file.)")
     meta.raise_for_status()
     info = meta.json()
     tabs = [s["properties"]["title"] for s in info.get("sheets", []) if kind_of(s["properties"]["title"])]
@@ -117,6 +129,99 @@ def fetch_google(source, key_file):
         for tab, vr in zip(tabs, resp.json().get("valueRanges", [])):
             data[tab] = vr.get("values", [])
     return info.get("properties", {}).get("title", sid), data
+
+
+def is_calendar(source):
+    return source.lower().startswith("calendar:") or "calendar.google.com" in source or \
+        bool(re.fullmatch(r"[^\s/@]+@[^\s/@]+\.[a-z]+", source.split(":", 1)[-1]))
+
+
+def calendar_id(source):
+    """'calendar:[sports:|events:]ID or link' -> (kind or None, calendar ID)."""
+    from urllib.parse import urlparse, parse_qs, unquote
+    import base64
+    s = re.sub(r"(?i)^calendar:", "", source.strip())
+    kind = None
+    m = re.match(r"(?i)(sports|events):(.*)", s)
+    if m:
+        kind, s = m.group(1).lower(), m.group(2)
+    if s.startswith("http"):
+        q = parse_qs(urlparse(s).query)
+        if q.get("src"):
+            s = q["src"][0]
+        elif q.get("cid"):
+            s = q["cid"][0]
+            if "@" not in s:   # "Add to calendar" links hold the ID base64-encoded
+                try:
+                    s = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode()
+                except ValueError:
+                    pass
+        else:
+            m = re.search(r"/ical/([^/]+)/", s)
+            if m:
+                s = m.group(1)
+    return kind, unquote(s)
+
+
+def calendar_rows(events, today, days=CALENDAR_DAYS):
+    """Calendar API events -> sheet-style rows: Date | Start | End | Title | Location."""
+    rows = [["Date", "Start", "End", "Title", "Location"]]
+    last = today + dt.timedelta(days=days)
+    for ev in events:
+        title = norm(ev.get("summary"))
+        if ev.get("status") == "cancelled" or not title:
+            continue   # (no title: the calendar is shared as free/busy only)
+        start, end = ev.get("start", {}), ev.get("end", {})
+        place = norm(ev.get("location"))
+        if "date" in start:   # all day, maybe several days (the end date is the day after)
+            d = dt.date.fromisoformat(start["date"])
+            stop = dt.date.fromisoformat(end.get("date", start["date"]))
+            stop = max(stop, d + dt.timedelta(days=1))
+            while d < stop and d <= last:
+                if d >= today:
+                    rows.append([d.isoformat(), "", "", title, place])
+                d += dt.timedelta(days=1)
+        elif "dateTime" in start:   # in the Pi's own time zone
+            a = dt.datetime.fromisoformat(start["dateTime"].replace("Z", "+00:00")).astimezone()
+            b = dt.datetime.fromisoformat(end.get("dateTime", start["dateTime"]).replace("Z", "+00:00")).astimezone()
+            rows.append([a.date().isoformat(), a.strftime("%H:%M"),
+                         b.strftime("%H:%M") if b.date() == a.date() else "", title, place])
+    return rows
+
+
+def fetch_calendar(source, key_file, now=None):
+    """-> (title, {"Events" or "Sports": rows}) for the next CALENDAR_DAYS days of a calendar."""
+    from urllib.parse import quote
+    kind, cid = calendar_id(source)
+    session, email = google_session(key_file, "calendar.readonly")
+    url = f"{CALENDAR_API}/{quote(cid, safe='')}"
+    meta = session.get(url, timeout=30, params={"fields": "summary"})
+    if meta.status_code in (403, 404):
+        raise RuntimeError(f"can't open the calendar {cid} (HTTP {meta.status_code}): is it shared "
+                           f"with {email} (\"See all event details\"), and is the Google Calendar API "
+                           "turned on in the Cloud project?")
+    meta.raise_for_status()
+    title = meta.json().get("summary", cid)
+    now = (now or dt.datetime.now()).astimezone()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    events, page = [], None
+    while True:
+        params = {"singleEvents": "true", "orderBy": "startTime", "maxResults": 2500,
+                  "timeMin": start.isoformat(),
+                  "timeMax": (start + dt.timedelta(days=CALENDAR_DAYS + 1)).isoformat(),
+                  "fields": "nextPageToken,items(status,summary,location,start,end)"}
+        if page:
+            params["pageToken"] = page
+        resp = session.get(f"{url}/events", params=params, timeout=30)
+        resp.raise_for_status()
+        body = resp.json()
+        events += body.get("items", [])
+        page = body.get("nextPageToken")
+        if not page:
+            break
+    if not kind:
+        kind = "sports" if kind_of(title) == "sports" else "events"
+    return title, {kind.capitalize(): calendar_rows(events, start.date())}
 
 
 def fetch_local(path):
@@ -146,6 +251,8 @@ def refresh_cache(sources, key_file, cache_file, max_age_minutes, force=False, l
         try:
             if os.path.exists(src):
                 title, data = fetch_local(src)
+            elif is_calendar(src):
+                title, data = fetch_calendar(src, key_file)
             else:
                 title, data = fetch_google(src, key_file)
             cache["sources"][src] = {"title": title, "tabs": data}
@@ -326,9 +433,17 @@ def fmt_name(name, style):
     return f"{parts[0]} {parts[-1][0]}."
 
 
+DAY_OFF = re.compile(r"(?i)\b(break|holiday|vacation|recess|school closed|closed|no classes)\b")
+
+
+def day_off(r):
+    """'No School ...', or an all-day 'Winter Break', 'Holiday', 'School Closed' event."""
+    text = r["name"] + " " + r["detail"]
+    return "no school" in text.lower() or (r["start_min"] is None and bool(DAY_OFF.search(text)))
+
+
 def no_school(rows, day):
-    return any(day_matches(r["day"], day) and "no school" in (r["name"] + " " + r["detail"]).lower()
-               for r in rows["events"])
+    return any(day_matches(r["day"], day) and day_off(r) for r in rows["events"])
 
 
 def school_day(rows, bells, day):

@@ -56,6 +56,7 @@ PAGE_ZOOM=1
 DASHBOARD=no
 DASHBOARD_TITLE=
 DASHBOARD_SHEETS=
+DASHBOARD_CALENDARS=
 GOOGLE_KEY_FILE=/etc/av-display-google.json
 DASHBOARD_EVERY=4
 DASHBOARD_BETWEEN_PERIODS=yes
@@ -286,6 +287,7 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --title "$DASHBOARD_TITLE" --names "$DASHBOARD_NAMES"
                --between-periods "$DASHBOARD_BETWEEN_PERIODS")
     for src in $DASHBOARD_SHEETS; do DASH_ARGS+=(--source "$src"); done
+    for src in $DASHBOARD_CALENDARS; do DASH_ARGS+=(--source "calendar:$src"); done
     [ -n "$AV_NOW" ] && DASH_ARGS+=(--now "$AV_NOW")   # testing: pretend it is this time
 }
 
@@ -515,7 +517,7 @@ if [ "$1" = --sync ]; then
 fi
 
 if [ "$1" = --dashboard ]; then
-    [ -n "$DASHBOARD_SHEETS" ] || { echo "Set DASHBOARD_SHEETS in $CONF"; exit 1; }
+    [ -n "$DASHBOARD_SHEETS$DASHBOARD_CALENDARS" ] || { echo "Set DASHBOARD_SHEETS or DASHBOARD_CALENDARS in $CONF"; exit 1; }
     dashboard_args
     python3 -I "$LIB/dashboard.py" check "${DASH_ARGS[@]}"
     exit
