@@ -109,15 +109,33 @@ def google_session(key_file, scope):
     return AuthorizedSession(creds), creds.service_account_email
 
 
+def google_reason(resp, email, what):
+    """A plain explanation of a Google 403/404, with Google's own message."""
+    try:
+        msg = resp.json().get("error", {}).get("message", "")
+    except ValueError:
+        msg = ""
+    low = msg.lower()
+    if "has not been used" in low or "is disabled" in low or "not been enabled" in low:
+        hint = ("the %s API is not turned on in the Google Cloud project: APIs & Services > Library, "
+                "enable it, wait a few minutes" % what)
+    elif resp.status_code == 404:
+        hint = "not found: check the link/ID, and that it is shared with " + email
+    elif "not supported for this document" in low:
+        hint = "it is an .xlsx file: open it and use File > Save as Google Sheets, then use the new link"
+    else:
+        hint = "not shared with " + email + " (or sharing outside the school is blocked)"
+    return "HTTP %d, %s. Google says: %s" % (resp.status_code, hint, msg or "(nothing)")
+
+
 def fetch_google(source, key_file):
     """-> (title, {tab: rows}) for one spreadsheet, read with a service account (read-only)."""
     session, email = google_session(key_file, "spreadsheets.readonly")
     sid = sheet_id(source)
     meta = session.get(f"{SHEETS_API}/{sid}", timeout=30,
                        params={"fields": "properties.title,sheets.properties.title"})
-    if meta.status_code in (403, 404):
-        raise RuntimeError(f"can't open the sheet (HTTP {meta.status_code}): is it shared with "
-                           f"{email}? (It must be a Google Sheet, not an .xlsx file.)")
+    if meta.status_code in (400, 403, 404):
+        raise RuntimeError("can't open the sheet: " + google_reason(meta, email, "Google Sheets"))
     meta.raise_for_status()
     info = meta.json()
     tabs = [s["properties"]["title"] for s in info.get("sheets", []) if kind_of(s["properties"]["title"])]
@@ -197,9 +215,9 @@ def fetch_calendar(source, key_file, now=None):
     url = f"{CALENDAR_API}/{quote(cid, safe='')}"
     meta = session.get(url, timeout=30, params={"fields": "summary"})
     if meta.status_code in (403, 404):
-        raise RuntimeError(f"can't open the calendar {cid} (HTTP {meta.status_code}): is it shared "
-                           f"with {email} (\"See all event details\"), and is the Google Calendar API "
-                           "turned on in the Cloud project?")
+        raise RuntimeError(f"can't open the calendar {cid}: " +
+                           google_reason(meta, email, "Google Calendar").replace(
+                               "not shared with " + email, "not shared with " + email + " (\"See all event details\")"))
     meta.raise_for_status()
     title = meta.json().get("summary", cid)
     now = (now or dt.datetime.now()).astimezone()
