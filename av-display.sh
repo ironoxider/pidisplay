@@ -72,6 +72,8 @@ DASHBOARD_BETWEEN_PERIODS=yes
 DASHBOARD_NAMES=initial
 DASHBOARD_FETCH_MINUTES=5
 DASHBOARD_SCROLL=yes
+DASHBOARD_UPCOMING_DAYS=7
+DASHBOARD_EMPTY_SLIDE=yes
 [ -f "$CONF" ] && . "$CONF"
 
 TTY=${AV_TTY:-/dev/tty1}
@@ -90,6 +92,7 @@ DASH_HTML=$RUN_DIR/dashboard.html
 DASH_PNG=$DASH_DIR/dashboard.png
 DASH_MODE=$RUN_DIR/dashboard-mode
 DASH_STRIPS=$RUN_DIR/strips/strips.json   # long lists that scroll (in RAM): where they are
+DASH_SLIDES=$RUN_DIR/slides.list   # the slideshow's photos: one fills an empty lessons box
 SCREEN_FILE=$RUN_DIR/screen-size    # the screen's size in pixels, written by infobar.lua
 PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as root
 declare -A WARNED=()
@@ -342,7 +345,9 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --theme "$DASHBOARD_THEME" --background "$DASHBOARD_BACKGROUND"
                --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
                --highlight "$DASHBOARD_HIGHLIGHT"
-               --between-periods "$DASHBOARD_BETWEEN_PERIODS")
+               --between-periods "$DASHBOARD_BETWEEN_PERIODS"
+               --upcoming-days "${DASHBOARD_UPCOMING_DAYS:-7}" --thumbs "$RUN_DIR/slide-thumbs")
+    [ "$DASHBOARD_EMPTY_SLIDE" = yes ] && DASH_ARGS+=(--slides "$DASH_SLIDES")
     # Long lists scroll (needs Pillow, to cut the picture up); otherwise they end in "+ N more".
     DASH_SCROLL=no
     [ "$DASHBOARD_SCROLL" = yes ] && python3 -I -c 'import PIL' 2>/dev/null && DASH_SCROLL=yes
@@ -402,6 +407,10 @@ run_mpv() {
     while true; do
         folder=$(pick_folder)
         mapfile -t files < <(media_for "$folder")
+        if [ "$DASHBOARD" = yes ]; then   # the photos, for the dashboard's empty lessons box
+            for f in "${files[@]}"; do has_ext "$f" "$IMAGE_EXT" && printf '%s\n' "$f"; done \
+                >"$DASH_SLIDES.tmp" && mv -f "$DASH_SLIDES.tmp" "$DASH_SLIDES"
+        fi
         if [ ${#files[@]} -eq 0 ] && { [ "$DASHBOARD" != yes ] || [ ! -s "$DASH_PNG" ]; }; then
             stop_mpv; running_list=
             if [ "$DASHBOARD" = yes ]; then

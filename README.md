@@ -190,13 +190,20 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
   shown until the bell (`DASHBOARD_BETWEEN_PERIODS`).
 - **Before school:** the whole day. **After school:** any after-school lessons still to come, then tomorrow's lessons, and tonight's events.
   **Weekends and "No School" days:** when school is back and what's coming up.
-- **Today:** the day's events, assemblies, clubs and games (from the sheet or Google Calendar), in time order. Finished ones drop off.
+- **Coming up:** the rest of today's events, assemblies, clubs and games (from the sheet or Google
+  Calendar), in time order, then the next `DASHBOARD_UPCOMING_DAYS` days (7), each under its own
+  heading ("Tomorrow", "Monday Dec 14"). Finished ones drop off. Weekly clubs are only listed
+  for today, and a break that lasts several days is listed once, on its first day.
+  `DASHBOARD_UPCOMING_DAYS=0` lists today only.
+- **No lessons or clubs to show?** That box shows one of the slideshow's photos instead (a
+  different one every 2 minutes), with the same rounded corners. `DASHBOARD_EMPTY_SLIDE=no`
+  leaves it saying "Nothing scheduled."
 - **Weather:** now, the next hours and 5 days, for `WEATHER_ZIP`.
 
 The rest of the time it is shown first and then after every `DASHBOARD_EVERY` photos/videos. With
 `DASHBOARD_SHEETS` empty it still works, as a clock and weather screen.
 
-**Long lists scroll.** When the lessons or the "Today" list don't fit their box, the list scrolls
+**Long lists scroll.** When the lessons or the "Coming up" list don't fit their box, the list scrolls
 slowly upwards (with a pause at the top each time round) instead of stopping at "+ 3 more". Each
 time the dashboard comes round again, it carries on where it left off. Set `DASHBOARD_SCROLL=no`
 to turn this off. (It needs the `python3-pil` package, which the installer adds. While a list
@@ -451,6 +458,8 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_NAMES` | `initial` | Students as `initial` (Maya R.), `first` (Maya) or `full` |
 | `DASHBOARD_FETCH_MINUTES` | `5` | How often the sheets are read |
 | `DASHBOARD_SCROLL` | `yes` | Lists too long for their box scroll slowly; `no` = they end in "+ 3 more" |
+| `DASHBOARD_UPCOMING_DAYS` | `7` | The events box also lists this many days ahead; `0` = today only |
+| `DASHBOARD_EMPTY_SLIDE` | `yes` | No lessons or clubs to show: one of the slideshow's photos fills that box |
 | `MPV_OPTIONS` | *(empty)* | Extra mpv options, e.g. `"--drm-connector=HDMI-A-2"` for the second HDMI port, `"--video-rotate=90"` for a portrait screen |
 
 `/etc/av-display.conf` can only be read by root, since it may hold the share's password.

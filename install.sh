@@ -99,6 +99,12 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-scroll.$$
         echo "Added the scrolling-lists setting to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD_SCROLL=' /etc/av-display.conf && ! grep -q '^DASHBOARD_UPCOMING_DAYS=' /etc/av-display.conf; then
+        grep -E '^DASHBOARD_(UPCOMING_DAYS|EMPTY_SLIDE)=' av-display.conf >/tmp/av-up.$$
+        sed -i '/^DASHBOARD_SCROLL=/r /tmp/av-up.'$$ /etc/av-display.conf
+        rm -f /tmp/av-up.$$
+        echo "Added the days-ahead and empty-box photo settings to /etc/av-display.conf"
+    fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
         echo "Network folder is now checked every 2 minutes (was the old default of 15)"

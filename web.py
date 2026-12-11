@@ -87,6 +87,8 @@ SETTINGS = [
         ("DASHBOARD_NAMES", "Student names", ["initial", "first", "full"], "initial = Maya R., first = Maya, full = Maya Rodriguez"),
         ("DASHBOARD_FETCH_MINUTES", "Read the sheets and calendars every (minutes)", "int", ""),
         ("DASHBOARD_SCROLL", "Scroll long lists", "yesno", "no = the list stops with \u201c+ 3 more\u201d"),
+        ("DASHBOARD_UPCOMING_DAYS", "Events: days ahead", "int", "The events box lists today, then this many days ahead. 0 = today only."),
+        ("DASHBOARD_EMPTY_SLIDE", "Photo in an empty lessons box", "yesno", "When there are no lessons or clubs to show, one of the slideshow's photos fills that box."),
     ]),
     ("Clock and weather", [
         ("INFO_BAR", "Date, time and weather strip on photos", "yesno", ""),

@@ -530,13 +530,14 @@ def timeline_item(r):
             "sort": r["start_min"] if r["start_min"] is not None else -1}
 
 
-def timeline(rows, bells, day, after_min=None):
-    """Events, sports and after-school clubs on a day, in time order (finished ones dropped)."""
+def timeline(rows, bells, day, after_min=None, later=False):
+    """Events, sports and after-school clubs on a day, in time order (finished ones dropped).
+    later: a day still to come – "No school" notices are kept, weekly clubs left out."""
     items = []
     for r in rows["events"] + rows["sports"]:
-        if day_matches(r["day"], day) and "no school" not in r["name"].lower():
+        if day_matches(r["day"], day) and (later or "no school" not in r["name"].lower()):
             items.append((r, timeline_item(r)))
-    weekly_ok = not no_school(rows, day)   # weekly clubs don't meet on a "No school" day
+    weekly_ok = not later and not no_school(rows, day)   # weekly clubs don't meet on a "No school" day
     for r in rows["clubs"]:   # clubs with a time outside the school day
         if weekly_ok and day_matches(r["day"], day) and r["start_min"] is not None and period_of(r, bells) is None:
             items.append((r, timeline_item(r)))
@@ -549,7 +550,38 @@ def timeline(rows, bells, day, after_min=None):
     return [i for _, i in sorted(items, key=lambda x: x[1]["sort"])]
 
 
-def plan(rows, now, name_style, between_periods):
+def day_heading(day, today):
+    n = (day - today).days
+    if n == 0:
+        return "Today"
+    if n == 1:
+        return "Tomorrow"
+    return f"{day.strftime('%A')} {day.strftime('%b')} {day.day}"
+
+
+def upcoming(rows, bells, today, now_min, days):
+    """-> (title, entries): what is left today, then the next DAYS days, each under a heading
+    ({"head": ...}). An all-day item that goes on for several days (a break) is shown once."""
+    entries = []
+    first = timeline(rows, bells, today, now_min)
+    seen = {i["title"] for i in timeline(rows, bells, today, later=True) if i["sort"] < 0}
+    later = []
+    for n in range(1, max(days, 0) + 1):
+        day = today + dt.timedelta(days=n)
+        items = timeline(rows, bells, day, later=True)
+        all_day = {i["title"] for i in items if i["sort"] < 0}
+        items = [i for i in items if not (i["sort"] < 0 and i["title"] in seen)]
+        seen = all_day
+        if items:
+            later += [{"head": day_heading(day, today)}] + items
+    if not later:
+        return "Today", first
+    if first:
+        entries = [{"head": "Today"}] + first
+    return "Coming up", entries + later
+
+
+def plan(rows, now, name_style, between_periods, upcoming_days=0):
     """Decide everything the dashboard shows at this moment."""
     today, now_min = now.date(), now.hour * 60 + now.minute
     bells = bell_schedule(rows["bells"])
@@ -591,18 +623,16 @@ def plan(rows, now, name_style, between_periods):
             "Weekend" if today.weekday() >= 5 else "Today")
         if bells:
             view["status_sub"] = f"Back {nxt.strftime('%A, %B')} {nxt.day}"
-        view["timeline"] = timeline(rows, bells, today, now_min)
-        if not view["timeline"]:
-            view["timeline_title"] = f"Coming up {nxt.strftime('%A')}"
-            view["timeline"] = timeline(rows, bells, nxt)
+        days = max(upcoming_days, (nxt - today).days)
+        view["timeline_title"], view["timeline"] = upcoming(rows, bells, today, now_min, days)
         return view
 
     state, cur, nxt = day_state(bells, now_min)
+    view["timeline_title"], view["timeline"] = upcoming(rows, bells, today, now_min, upcoming_days)
     if state == "before":
         view["status"] = "Good morning"
         view["status_sub"] = f"{period_label(nxt['name'])} starts at {fmt_time(nxt['start'])}"
         view["focus"] = whole_day(today)
-        view["timeline"] = timeline(rows, bells, today, now_min)
     elif state in ("period", "passing"):
         if state == "period":
             view["status"] = period_label(cur["name"])
@@ -618,13 +648,11 @@ def plan(rows, now, name_style, between_periods):
         label = period_label(focus_bell["name"])
         view["focus"] = focus_for(today, {focus_bell["key"]},
                                   lambda what: f"{what} · {label}")
-        view["timeline"] = timeline(rows, bells, today, now_min)
     else:   # after school
         tomorrow = next_school_day(rows, bells, today)
         view["status"] = "After school"
         view["status_sub"] = f"Classes ended at {fmt_time(bells[-1]['end'])}"
-        view["timeline"] = timeline(rows, bells, today, now_min)
-        if not view["timeline"]:
+        if upcoming_days < 1 and not view["timeline"]:
             view["timeline_title"] = f"Coming up {tomorrow.strftime('%A')}"
             view["timeline"] = timeline(rows, bells, tomorrow)
         view["focus"] = after_school(today, now_min) or whole_day(tomorrow, f" {tomorrow.strftime('%a')}")
@@ -742,6 +770,13 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
 .now.passing { background: #1F3B2C; }
 .now.passing .status { color: #8EF0B0; }
 .focus, .tl { min-height: 0; display: flex; flex-direction: column; }
+.focus.slide { padding: 0; position: relative; }
+.focus.slide .bg { position: absolute; inset: -60px; background-size: cover;
+                   background-position: center; filter: blur(30px) brightness(.5); }
+.focus.slide img { position: relative; width: 100%; height: 100%; object-fit: contain; }
+.dayhead { font-size: 24px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px;
+           color: var(--muted); padding: 18px 0 4px; border-bottom: 2px solid var(--rule); }
+.dayhead:first-child { padding-top: 0; }
 .scroll { flex: 1; min-height: 0; overflow: hidden; }
 .strip { position: absolute; background: var(--card); padding-bottom: 70px; }
 h2 { font-size: 30px; text-transform: uppercase; letter-spacing: 2px; color: var(--hi);
@@ -935,21 +970,71 @@ def render_weather(w):
 
 
 def render_timeline(title, items, limit, scroll=False):
+    def row(i):
+        if "head" in i:
+            return f'<div class="dayhead">{e(i["head"])}</div>'
+        return (f'<div class="row"><div class="w">{e(i["when"])}</div><div>'
+                f'<div class="t"><span class="tag {i["kind"]}">{TAG.get(i["kind"], "")}</span>{e(i["title"])}</div>'
+                f'{"<div class=p>" + e(i["place"]) + "</div>" if i["place"] else ""}</div></div>')
     if scroll:
         limit = len(items)
+    shown = items[:limit]
+    while shown and "head" in shown[-1]:   # never end on a day's heading
+        shown.pop()
     if not items:
         body = '<div class="empty">Nothing else scheduled.</div>'
     else:
-        body = "".join(
-            f'<div class="row"><div class="w">{e(i["when"])}</div><div>'
-            f'<div class="t"><span class="tag {i["kind"]}">{TAG.get(i["kind"], "")}</span>{e(i["title"])}</div>'
-            f'{"<div class=p>" + e(i["place"]) + "</div>" if i["place"] else ""}</div></div>'
-            for i in items[:limit])
-        if len(items) > limit:
-            body += f'<div class="more">+ {len(items) - limit} more</div>'
+        body = "".join(row(i) for i in shown)
+        left = sum(1 for i in items[len(shown):] if "head" not in i)
+        if left:
+            body += f'<div class="more">+ {left} more</div>'
         if scroll:
             body = f'<div class="scroll"><div class="inner">{body}</div></div>'
     return f'<div class="card tl"><h2>{e(title)}</h2>{body}</div>'
+
+
+SLIDE_MINUTES = 2   # an empty lessons box shows a different slide this often
+
+
+def pick_slide(list_file, now):
+    """One of the slideshow's photos (from LIST_FILE, one path per line), a new one every
+    SLIDE_MINUTES; "" if there are none."""
+    try:
+        with open(list_file, encoding="utf-8") as f:
+            photos = [l.strip() for l in f if l.strip() and os.path.isfile(l.strip())]
+    except (OSError, TypeError):
+        return ""
+    if not photos:
+        return ""
+    return photos[int(now.timestamp() // 60 // SLIDE_MINUTES) % len(photos)]
+
+
+def slide_data(path, thumbs):
+    """The photo as a small JPEG data: URL (made once, kept in THUMBS), or "" if it can't be read."""
+    import base64, hashlib
+    if not path:
+        return ""
+    try:
+        st = os.stat(path)
+        key = hashlib.sha1(f"{path}|{st.st_size}|{st.st_mtime}".encode()).hexdigest()[:20]
+        small = os.path.join(thumbs, key + ".jpg")
+        if not os.path.exists(small):
+            from PIL import Image, ImageOps
+            os.makedirs(thumbs, exist_ok=True)
+            for old in os.listdir(thumbs):   # keep the folder small
+                if time.time() - os.stat(os.path.join(thumbs, old)).st_mtime > 86400:
+                    os.remove(os.path.join(thumbs, old))
+            with Image.open(path) as img:
+                img = ImageOps.exif_transpose(img).convert("RGB")
+                img.thumbnail((1400, 1400))
+                img.save(small + ".tmp", "JPEG", quality=85)
+            os.replace(small + ".tmp", small)
+        else:
+            os.utime(small)
+        with open(small, "rb") as f:
+            return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+    except Exception:   # no Pillow, or not a picture it can open
+        return ""
 
 
 def logo_data(path):
@@ -975,15 +1060,20 @@ def logo_data(path):
     return "data:%s;base64,%s" % (kind, base64.b64encode(data).decode())
 
 
-def render(view, weather, title, now, logo="", colours="", scroll=False):
+def render(view, weather, title, now, logo="", colours="", scroll=False, slide=""):
     date = f"{now.strftime('%A, %B')} {now.day}"
     now_cls = "card now passing" if view["status"] == "Passing time" else "card now"
     nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
+    if slide and not view["focus"]:   # nothing to list: a slide from the slideshow instead
+        focus = (f'<div class="card focus slide"><div class="bg" style="background-image:url({slide})">'
+                 f'</div><img src="{slide}" alt=""></div>')
+    else:
+        focus = f'<div class="card focus">{render_focus(view["focus"], 9, scroll)}</div>'
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{colours}{CSS}</style></head><body>
 <header>{f'<img class="logo" src="{logo}" alt="">' if logo else ""}<div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
 <main>
  <div class="{now_cls}"><div class="status">{e(view["status"])}</div><div class="sub">{e(view["status_sub"])}</div>{nxt}</div>
- <div class="card focus">{render_focus(view["focus"], 9, scroll)}</div>
+ {focus}
  {render_timeline(view["timeline_title"], view["timeline"], 5, scroll)}
  {render_weather(weather)}
 </main>{SCROLL_JS if scroll else ""}</body></html>
@@ -1005,6 +1095,11 @@ def common_args(p):
         p.add_argument("--" + part, default="", help="#RRGGBB instead of the theme's " + part)
     p.add_argument("--names", default="initial", choices=["initial", "first", "full"])
     p.add_argument("--between-periods", default="yes", choices=["yes", "no"])
+    p.add_argument("--upcoming-days", type=int, default=7,
+                   help="the calendar box also lists this many days ahead (0 = today only)")
+    p.add_argument("--slides", default="", help="file listing the slideshow's photos: one fills "
+                   "the lessons box when it has nothing to show")
+    p.add_argument("--thumbs", default="/run/av-display/slide-thumbs")
     p.add_argument("--now", help="pretend it is this time, e.g. '2026-12-09 10:52' (testing)")
 
 
@@ -1038,7 +1133,7 @@ def main(argv=None):
     cache = refresh_cache(args.source, args.key, args.cache, args.fetch_minutes,
                           force=(args.cmd == "check"), log=log)
     rows = read_rows(cache)
-    view = plan(rows, now, args.names, args.between_periods == "yes")
+    view = plan(rows, now, args.names, args.between_periods == "yes", args.upcoming_days)
 
     if args.cmd == "check":
         for src, v in cache.get("sources", {}).items():
@@ -1050,12 +1145,14 @@ def main(argv=None):
         print(f"\nAt {now:%A %H:%M}: {view['status']} – {view['status_sub']}")
         for sec in view["focus"]:
             print(f"  {sec['heading']}: " + ", ".join(i["title"] for i in sec["items"]))
-        print(f"  {view['timeline_title']}: " + ", ".join(f"{i['when']} {i['title']}" for i in view["timeline"]))
+        print(f"  {view['timeline_title']}: " + ", ".join(
+            f"[{i['head']}]" if "head" in i else f"{i['when']} {i['title']}" for i in view["timeline"]))
         return 0 if not missing else 1
 
     colours = theme_css(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS})
     page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo), colours,
-                  args.scroll == "yes")
+                  args.scroll == "yes",
+                  slide_data(pick_slide(args.slides, now), args.thumbs) if not view["focus"] else "")
     try:
         with open(args.out, encoding="utf-8") as f:
             changed = f.read() != page
