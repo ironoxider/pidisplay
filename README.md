@@ -223,14 +223,18 @@ scrolls, the snow falls behind the boxes.)
   |---|---|---|---|
   | `winter` | multicoloured | falling snow | 1 December - 6 January |
   | `valentine` | red, pink and white | drifting hearts | 7 - 14 February |
+  | `stpatrick` | green, gold and white | drifting shamrocks | 10 - 17 March |
+  | `spring` | a garland of flowers | a few monarch butterflies | 20 March - 15 June |
   | `fireworks` | red, white and blue | a few small fireworks (one or two at a time) | 1 - 4 July, and the last school day before a break |
+  | `autumn` | orange, gold and red | tumbling leaves | 22 September - 30 November |
   | `none` | | | the rest of the year |
 
   `auto` (the default) changes them by itself. On the **last school day before a break**
   (February break, spring break, winter break, summer) it shows fireworks, keeping the season's
   lights. A break is when the next school day is 5 or more days away, going by the "No school"
   days in the sheet or calendar (so a normal or long weekend doesn't count). Turn that off with
-  `DASHBOARD_BREAK_FIREWORKS=no`. `lights` and `snow` show the winter lights or the snow alone:
+  `DASHBOARD_BREAK_FIREWORKS=no`. Spring and autumn last for weeks; with
+  `DASHBOARD_SEASONS=no`, `auto` shows only the holidays. `lights` and `snow` show the winter lights or the snow alone:
   on a Pi 3, if videos start to stutter, use `lights`.
 
 ### Colours
@@ -460,8 +464,9 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD` | `yes` | The "Today" dashboard slide (Pi 3 B+, 4, 5) |
 | `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
 | `DASHBOARD_LOGO` | `/var/lib/av-display/logo.png` | The logo (uploaded on the settings page) |
-| `DASHBOARD_DECORATIONS` | `auto` | `auto` (by the date), `winter`, `valentine`, `fireworks`, `none`, `lights`, `snow` |
+| `DASHBOARD_DECORATIONS` | `auto` | `auto` (by the date), `winter`, `valentine`, `stpatrick`, `spring`, `fireworks`, `autumn`, `none`, `lights`, `snow` |
 | `DASHBOARD_BREAK_FIREWORKS` | `yes` | With `auto`: fireworks on the last school day before a break |
+| `DASHBOARD_SEASONS` | `yes` | With `auto`: spring and autumn decorations too (`no` = only the holidays) |
 | `DASHBOARD_THEME` | `hudson` | Colours: `hudson` (red, gold, black) or `navy` (blue) |
 | `DASHBOARD_BACKGROUND`, `_HEADER`, `_CARDS`, `_TEXT`, `_HIGHLIGHT` | *(empty)* | A colour like `#9E1B2C` for that part instead of the theme's |
 | `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |

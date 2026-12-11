@@ -72,11 +72,15 @@ SETTINGS = [
     ("Dashboard", [
         ("DASHBOARD", "Show the dashboard slide", "yesno", "Pi 3 B+, 4 or 5 on the current OS."),
         ("DASHBOARD_TITLE", "Title", "text", "Shown at the top of the dashboard. The logo is uploaded further down."),
-        ("DASHBOARD_DECORATIONS", "Decorations", ["auto", "winter", "valentine", "fireworks", "none", "lights", "snow"],
+        ("DASHBOARD_DECORATIONS", "Decorations", ["auto", "winter", "valentine", "stpatrick", "spring", "fireworks", "autumn", "none", "lights", "snow"],
          "auto = by the date: winter (lights and snow) 1 Dec - 6 Jan, valentine (hearts) 7 - 14 Feb, "
-         "fireworks 1 - 4 Jul. Pick one to show it now. lights / snow = winter lights or snow alone."),
+         "stpatrick (shamrocks) 10 - 17 Mar, spring (flowers and butterflies) 20 Mar - 15 Jun, "
+         "fireworks 1 - 4 Jul, autumn (leaves) 22 Sep - 30 Nov. Pick one to show it now. "
+         "lights / snow = winter lights or snow alone."),
         ("DASHBOARD_BREAK_FIREWORKS", "Fireworks before a break", "yesno",
          "With auto: fireworks on the last school day before a break (from the No school days in the schedule)."),
+        ("DASHBOARD_SEASONS", "Spring and fall decorations", "yesno",
+         "With auto: flowers and butterflies in spring, falling leaves in the fall. no = only the holidays."),
         ("DASHBOARD_SHEETS", "Google Sheets", "lines", "One link per line. Tabs: Bells, Lessons, Clubs, Sports, Events."),
         ("DASHBOARD_CALENDARS", "Google Calendars", "lines", "One Calendar ID per line. Put sports: in front of a calendar of games."),
         ("DASHBOARD_EVERY", "Show it after every (slides)", "int", ""),

@@ -100,6 +100,12 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-fw.$$
         echo "Added the holiday decoration themes to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD_BREAK_FIREWORKS=' /etc/av-display.conf && ! grep -q '^DASHBOARD_SEASONS=' /etc/av-display.conf; then
+        grep '^DASHBOARD_SEASONS=' av-display.conf >/tmp/av-se.$$
+        sed -i '/^DASHBOARD_BREAK_FIREWORKS=/r /tmp/av-se.'$$ /etc/av-display.conf
+        rm -f /tmp/av-se.$$
+        echo "Added the spring and fall decorations setting to /etc/av-display.conf"
+    fi
     if grep -q '^DASHBOARD_FETCH_MINUTES=' /etc/av-display.conf && ! grep -q '^DASHBOARD_SCROLL=' /etc/av-display.conf; then
         grep '^DASHBOARD_SCROLL=' av-display.conf >/tmp/av-scroll.$$
         sed -i '/^DASHBOARD_FETCH_MINUTES=/r /tmp/av-scroll.'$$ /etc/av-display.conf
