@@ -17,6 +17,7 @@ local opts = {
     clock24 = "no",
     bar = "yes",          -- the strip on photos (no = only the dashboard clock)
     dashboard = "",       -- the dashboard picture: gets the header clock
+    thisday = "",         -- the "This day in history" picture: decorated like the dashboard
     decorations = "auto", -- on the dashboard: auto (by the date, see below), winter,
                           -- valentine, fireworks, lights, snow or none
     occasion_file = "",   -- dashboard.py writes "break" here on the last day before a break
@@ -63,7 +64,7 @@ local function ass_escape(s)
 end
 
 local function draw()
-    if not showing then
+    if not showing or showing == "still" then   -- (the history slide: decorations only)
         overlay:remove()
         return
     end
@@ -74,12 +75,12 @@ local function draw()
     local bar = 84
     local top = (opts.position == "top") and 0 or (1080 - bar)
     local middle = top + bar / 2
-    local text_style = "\\bord0\\shad0\\fs44\\1c&HFFFFFF&\\fnDejaVu Sans"
+    local text_style = "\\bord0\\shad0\\fs44\\1c&HFFFFFF&\\fnInter"
 
     overlay.res_x, overlay.res_y = width, 1080
     if showing == "clock" then
         -- Right-hand end of the dashboard's 128-pixel header.
-        overlay.data = string.format("{\\an6\\pos(%d,64)\\bord0\\shad0\\b1\\fs76\\1c&HFFFFFF&\\fnDejaVu Sans}%s",
+        overlay.data = string.format("{\\an6\\pos(%d,64)\\bord0\\shad0\\b0\\fs76\\1c&HFFFFFF&\\fnInter}%s",
             width - 56, ass_escape(time_now()))
         overlay:update()
         return
@@ -847,6 +848,8 @@ mp.register_event("file-loaded", function()
     local ext = (path:match("%.([^./]+)$") or ""):lower()
     if opts.dashboard ~= "" and path == opts.dashboard then
         showing = "clock"
+    elseif opts.thisday ~= "" and path == opts.thisday then
+        showing = "still"
     elseif opts.bar == "yes" and IMAGES[ext] and path:sub(1, #opts.skip_dir) ~= opts.skip_dir then
         showing = "bar"
     else
@@ -856,7 +859,7 @@ mp.register_event("file-loaded", function()
         local info = utils.file_info(path)
         shown_mtime = info and info.mtime or nil
     end
-    decorations(showing == "clock")
+    decorations(showing == "clock" or showing == "still")
     scroll_update()
     draw()
 end)
@@ -867,6 +870,6 @@ mp.observe_property("osd-dimensions", "native", function()
 end)
 mp.add_periodic_timer(5, function()   -- keeps the clock and weather current
     draw()
-    decorations(showing == "clock")      -- (and changes them with the date)
+    decorations(showing == "clock" or showing == "still")      -- (and changes them with the date)
     scroll_update()
 end)

@@ -50,7 +50,14 @@ fi
 echo "== Installing AV Display"
 install -m 755 av-display.sh /usr/local/bin/av-display
 install -d /usr/local/lib/av-display /var/lib/av-display
-install -m 644 infobar.lua weather.py dashboard.py web.py /usr/local/lib/av-display/
+install -m 644 infobar.lua weather.py dashboard.py web.py thisday.py /usr/local/lib/av-display/
+# The school's own "This day in history" list (edit thisday.csv here, then run this again).
+install -m 644 thisday.csv /usr/local/lib/av-display/
+# The school website's fonts: for the pages (Chromium) and the clock (mpv).
+install -d /usr/local/lib/av-display/fonts /usr/local/share/fonts/av-display
+install -m 644 fonts/* /usr/local/lib/av-display/fonts/
+install -m 644 fonts/*.ttf /usr/local/share/fonts/av-display/
+command -v fc-cache >/dev/null && fc-cache -f /usr/local/share/fonts/av-display >/dev/null 2>&1
 # The school's logo for the dashboard, unless one was already uploaded on the settings page.
 [ -f /var/lib/av-display/logo.png ] || install -m 644 logo.png /var/lib/av-display/logo.png
 if [ -f /etc/av-display.conf ]; then
@@ -123,6 +130,12 @@ if [ -f /etc/av-display.conf ]; then
         sed -i '/^DASHBOARD_SCROLL=/r /tmp/av-up.'$$ /etc/av-display.conf
         rm -f /tmp/av-up.$$
         echo "Added the days-ahead and empty-box photo settings to /etc/av-display.conf"
+    fi
+    if grep -q '^DASHBOARD_EMPTY_SLIDE=' /etc/av-display.conf && ! grep -q '^THISDAY=' /etc/av-display.conf; then
+        sed -n '/^# ---- This day in history/,/^THISDAY_WIKIPEDIA=/p' av-display.conf | sed '1s/^/\n/' >/tmp/av-td.$$
+        sed -i '/^DASHBOARD_EMPTY_SLIDE=/r /tmp/av-td.'$$ /etc/av-display.conf
+        rm -f /tmp/av-td.$$
+        echo "Added the This day in history slide to /etc/av-display.conf"
     fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf

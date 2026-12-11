@@ -833,15 +833,31 @@ def theme_css(theme, overrides, holiday=None):
             "  --rule: color-mix(in srgb, var(--text) 14%%, var(--card)); }\n" % colours)
 
 
+# The school website's fonts (Alike for headings, Inter for text), kept in fonts/ so the
+# pages look right with no internet. Both are free (SIL Open Font License).
+FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+
+
+def font_css(folder=FONTS):
+    """@font-face rules for the fonts in folder (left out if a file is missing)."""
+    out = []
+    for family, name, weight in (("Alike", "Alike-Regular.ttf", "400"), ("Inter", "Inter.ttf", "100 900")):
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            out.append(f'@font-face {{ font-family: "{family}"; font-weight: {weight}; '
+                       f'src: url("file://{path}") format("truetype"); }}')
+    return "\n".join(out) + "\n"
+
+
 CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 1920px; height: 1080px; overflow: hidden; }
 body { background: var(--bg); color: var(--text);
-       font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; }
+       font-family: "Inter", "Liberation Sans", "DejaVu Sans", Arial, sans-serif; }
 header { height: 128px; display: flex; align-items: center; padding: 0 56px;
          background: var(--header); border-bottom: 4px solid var(--hi); }
 header .logo { height: 88px; max-width: 260px; object-fit: contain; margin-right: 26px; }
-header .title { font-size: 50px; font-weight: 700; letter-spacing: .5px; }
+header .title { font-family: "Alike", Georgia, serif; font-size: 56px; font-weight: 400; }
 header .date { font-size: 34px; color: color-mix(in srgb, var(--text) 75%, var(--header));
                margin-left: 28px; padding-left: 28px;
                border-left: 2px solid color-mix(in srgb, var(--text) 30%, var(--header)); }
@@ -853,7 +869,8 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
 .wx { grid-column: 3; grid-row: 1 / 3; }
 .card { background: var(--card); border-radius: 22px; padding: 30px 36px; overflow: hidden; }
 .now { display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
-.now .status { font-size: 76px; font-weight: 700; color: var(--text); }
+.now .status { font-family: "Alike", Georgia, serif; font-size: 80px; font-weight: 400;
+               color: var(--text); }
 .now .sub { font-size: 38px; color: var(--muted); }
 .now .next { width: 100%; font-size: 32px; color: var(--hi); margin-top: 6px; }
 .now.passing { background: #1F3B2C; }
@@ -868,18 +885,18 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
 .dayhead:first-child { padding-top: 0; }
 .scroll { flex: 1; min-height: 0; overflow: hidden; }
 .strip { position: absolute; background: var(--card); padding-bottom: 70px; }
-h2 { font-size: 30px; text-transform: uppercase; letter-spacing: 2px; color: var(--hi);
+h2 { font-size: 28px; font-weight: 600; text-transform: uppercase; letter-spacing: 2.5px; color: var(--hi);
      margin-bottom: 18px; }
 .section + .section { margin-top: 26px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 34px; row-gap: 14px; }
-.item .t { font-size: 34px; font-weight: 700; white-space: nowrap; overflow: hidden;
+.item .t { font-size: 34px; font-weight: 600; white-space: nowrap; overflow: hidden;
            text-overflow: ellipsis; }
 .item .s { font-size: 25px; color: var(--muted); white-space: nowrap; overflow: hidden;
            text-overflow: ellipsis; }
 .more { font-size: 28px; color: var(--hi); margin-top: 12px; }
 .empty { font-size: 34px; color: var(--faint); }
 .wx-now { display: flex; align-items: center; gap: 18px; }
-.wx-temp { font-size: 108px; font-weight: 700; line-height: 1; }
+.wx-temp { font-family: "Alike", Georgia, serif; font-size: 112px; font-weight: 400; line-height: 1; }
 .wx-desc { font-size: 36px; }
 .wx-meta { font-size: 28px; color: var(--muted); margin-top: 14px; line-height: 1.4; }
 .hours { display: flex; justify-content: space-between; margin-top: 26px; padding-top: 22px;
@@ -894,8 +911,8 @@ h2 { font-size: 30px; text-transform: uppercase; letter-spacing: 2px; color: var
 .row { display: grid; grid-template-columns: 150px 1fr; gap: 16px; padding: 12px 0;
        border-bottom: 1px solid var(--rule); align-items: baseline; }
 .row:last-child { border-bottom: 0; }
-.row .w { font-size: 27px; color: var(--hi); font-weight: 700; }
-.row .t { font-size: 29px; font-weight: 700; line-height: 1.25; display: -webkit-box;
+.row .w { font-size: 27px; color: var(--hi); font-weight: 600; }
+.row .t { font-size: 29px; font-weight: 600; line-height: 1.25; display: -webkit-box;
           -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row .p { font-size: 25px; color: var(--muted); white-space: nowrap; overflow: hidden;
           text-overflow: ellipsis; }
@@ -1158,7 +1175,7 @@ def render(view, weather, title, now, logo="", colours="", scroll=False, slide="
                  f'</div><img src="{slide}" alt=""></div>')
     else:
         focus = f'<div class="card focus">{render_focus(view["focus"], 9, scroll)}</div>'
-    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{colours}{CSS}</style></head><body>
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{font_css()}{colours}{CSS}</style></head><body>
 <header>{f'<img class="logo" src="{logo}" alt="">' if logo else ""}<div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
 <main>
  <div class="{now_cls}"><div class="status">{e(view["status"])}</div><div class="sub">{e(view["status_sub"])}</div>{nxt}</div>

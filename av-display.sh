@@ -78,6 +78,8 @@ DASHBOARD_FETCH_MINUTES=5
 DASHBOARD_SCROLL=yes
 DASHBOARD_UPCOMING_DAYS=7
 DASHBOARD_EMPTY_SLIDE=yes
+THISDAY=no
+THISDAY_WIKIPEDIA=yes
 [ -f "$CONF" ] && . "$CONF"
 
 TTY=${AV_TTY:-/dev/tty1}
@@ -98,6 +100,8 @@ DASH_MODE=$RUN_DIR/dashboard-mode
 DASH_STRIPS=$RUN_DIR/strips/strips.json   # long lists that scroll (in RAM): where they are
 DASH_OCCASION=$RUN_DIR/dashboard-occasion   # "break" on the last day before a break
 DASH_SLIDES=$RUN_DIR/slides.list   # the slideshow's photos: one fills an empty lessons box
+THISDAY_HTML=$RUN_DIR/thisday.html
+THISDAY_PNG=$DASH_DIR/thisday.png   # "This day in history" (thisday.py), made once a day
 SCREEN_FILE=$RUN_DIR/screen-size    # the screen's size in pixels, written by infobar.lua
 PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as root
 declare -A WARNED=()
@@ -107,6 +111,7 @@ FBI_PID=
 MPV_PID=
 WEATHER_PID=
 DASH_PID=
+THISDAY_PID=
 SYNC_PID=
 PLAYLIST=/run/av-display.m3u
 
@@ -197,9 +202,9 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     # The dashboard on its own is reloaded every 30 s, so changes to it show up.
     [ $# -eq 1 ] && [ "$1" = "$DASH_PNG" ] && seconds=30
     local bar=()
-    if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
+    if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ] || [ "$THISDAY" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-screen_file=$SCREEN_FILE")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-thisday=$THISDAY_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-screen_file=$SCREEN_FILE")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -382,6 +387,42 @@ dashboard_loop() {
     done
 }
 
+thisday_args() {   # the settings thisday.py needs, as arguments
+    THISDAY_ARGS=(--cache "$STATE_DIR/thisday" --wikipedia "$THISDAY_WIKIPEDIA"
+                  --logo "$DASHBOARD_LOGO" --theme "$DASHBOARD_THEME" --background "$DASHBOARD_BACKGROUND"
+                  --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
+                  --highlight "$DASHBOARD_HIGHLIGHT" --holiday-colours "$DASHBOARD_HOLIDAY_COLOURS")
+    [ "$DASHBOARD" = yes ] && THISDAY_ARGS+=(--occasion-file "$DASH_OCCASION")
+}
+
+thisday_loop() {
+    # The "This day in history" picture: made again when the date or the dashboard's
+    # decorations change (checked every 5 minutes), or when the school's list is edited.
+    local key last=
+    thisday_args
+    mkdir -p "$DASH_DIR"
+    while true; do
+        key="$(date +%F) $(cat "$DASH_OCCASION" 2>/dev/null) $(stat -c %Y "$LIB/thisday.csv" 2>/dev/null)"
+        if [ "$key" != "$last" ] || [ ! -s "$THISDAY_PNG" ]; then
+            if python3 -I "$LIB/thisday.py" build "${THISDAY_ARGS[@]}" --out "$THISDAY_HTML" &&
+               render_page "file://$THISDAY_HTML" "$THISDAY_PNG" 1 thisday; then
+                last=$key
+            fi
+        fi
+        sleep 300
+    done
+}
+
+with_thisday() {   # with_thisday ITEMS...   -> ITEMS with the history slide halfway (sets ITEMS)
+    ITEMS=("$@")
+    [ "$THISDAY" = yes ] && [ -s "$THISDAY_PNG" ] && [ $# -gt 0 ] || return 0
+    [ "$(cat "$DASH_MODE" 2>/dev/null)" = exclusive ] && [ "$DASHBOARD" = yes ] && return 0
+    local half=$(( ($# + 1) / 2 )) every=$(( DASHBOARD_EVERY > 0 ? DASHBOARD_EVERY : 4 ))
+    # (not straight after a dashboard)
+    [ "$DASHBOARD" = yes ] && (( half % every == 0 && half < $# )) && half=$(( half + 1 ))
+    ITEMS=("${@:1:half}" "$THISDAY_PNG" "${@:half+1}")
+}
+
 with_dashboard() {   # with_dashboard ITEMS...   -> ITEMS with the dashboard put in (sets ITEMS)
     ITEMS=("$@")
     [ "$DASHBOARD" = yes ] && [ -s "$DASH_PNG" ] || return 0
@@ -409,6 +450,10 @@ run_mpv() {
     if [ "$DASHBOARD" = yes ]; then
         dashboard_loop &
         DASH_PID=$!
+    fi
+    if [ "$THISDAY" = yes ]; then
+        thisday_loop &
+        THISDAY_PID=$!
     fi
     local pause=30
     [ "$DASHBOARD" = yes ] && pause=10   # notice the start of passing time quickly
@@ -440,7 +485,8 @@ run_mpv() {
                 items+=("$f")
             fi
         done
-        with_dashboard "${items[@]}"
+        with_thisday "${items[@]}"
+        with_dashboard "${ITEMS[@]}"
         items=("${ITEMS[@]}")
         # Names plus size and time, so a file replaced under the same name is picked up too.
         # (Not the page pictures' times: those change every few minutes, and mpv simply
@@ -616,6 +662,12 @@ if [ "$1" = --dashboard ]; then
     exit
 fi
 
+if [ "$1" = --thisday ]; then
+    thisday_args
+    python3 -I "$LIB/thisday.py" check "${THISDAY_ARGS[@]}"
+    exit
+fi
+
 if [ "$1" = --weather ]; then
     if [ -z "$WEATHER_ZIP" ] && [ -z "$WEATHER_LAT" ]; then
         echo "Set WEATHER_ZIP (or WEATHER_LAT and WEATHER_LON) in $CONF"; exit 1
@@ -630,7 +682,7 @@ if [ -n "$NETWORK_SHARE" ]; then
     SYNC_PID=$!
 fi
 
-trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; [ -n "$WEATHER_PID" ] && kill "$WEATHER_PID" 2>/dev/null; [ -n "$DASH_PID" ] && kill "$DASH_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
+trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; [ -n "$WEATHER_PID" ] && kill "$WEATHER_PID" 2>/dev/null; [ -n "$DASH_PID" ] && kill "$DASH_PID" 2>/dev/null; [ -n "$THISDAY_PID" ] && kill "$THISDAY_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
 screen_setup
 
 run_classic() {

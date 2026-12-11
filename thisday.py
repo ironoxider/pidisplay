@@ -26,9 +26,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dashboard  # noqa: E402  (the colours, the logo)
 
-# The school website's fonts (Alike for headings, Inter for text), kept in fonts/ so the
-# slide looks right with no internet. Both are free (SIL Open Font License).
-FONTS = os.path.join(HERE, "fonts")
 
 WIKIPEDIA = "https://en.wikipedia.org/api/rest_v1/feed/onthisday/selected/{m:02d}/{d:02d}"
 USER_AGENT = "AV-Display/1.0 (school lobby display; https://github.com/ironoxider/pidisplay)"
@@ -147,29 +144,18 @@ def choose(school, wiki, date):
     return sorted(picked, key=lambda i: int(re.sub(r"\D", "", str(i["year"])) or 0))
 
 
-def font_css(folder=FONTS):
-    """@font-face rules for the fonts in folder (left out if a file is missing)."""
-    out = []
-    for family, name, weight in (("Alike", "Alike-Regular.ttf", "400"), ("Inter", "Inter.ttf", "100 900")):
-        path = os.path.join(folder, name)
-        if os.path.exists(path):
-            out.append(f'@font-face {{ font-family: "{family}"; font-weight: {weight}; '
-                       f'src: url("file://{path}") format("truetype"); }}')
-    return "\n".join(out)
-
-
 CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 1920px; height: 1080px; overflow: hidden; }
 body { background: var(--bg); color: var(--text);
        font-family: "Inter", "Liberation Sans", "DejaVu Sans", sans-serif; }
-header { height: 120px; display: flex; align-items: center; padding: 0 56px;
+header { height: 128px; display: flex; align-items: center; padding: 0 56px;
          background: var(--header); border-bottom: 4px solid var(--hi); }
-header .logo { height: 84px; max-width: 260px; object-fit: contain; margin-right: 28px; }
-header .title { font-family: "Alike", Georgia, serif; font-size: 54px; }
+header .logo { height: 88px; max-width: 260px; object-fit: contain; margin-right: 28px; }
+header .title { font-family: "Alike", Georgia, serif; font-size: 56px; }
 header .date { font-size: 34px; font-weight: 500; margin-left: auto; opacity: .85; }
 main { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 22px 26px;
-       padding: 26px 40px 46px; height: 960px; }
+       padding: 34px 40px 46px; height: 952px; }
 main.one { grid-template-columns: 1fr; }
 .card { background: var(--card); border-radius: 20px; padding: 22px 30px; overflow: hidden;
         display: flex; gap: 28px; align-items: center; min-height: 0; }
@@ -221,6 +207,9 @@ def main(argv=None):
     p.add_argument("--title", default="This day in history")
     p.add_argument("--logo", default="")
     p.add_argument("--theme", default="hudson")
+    p.add_argument("--occasion-file", default="",
+                   help="the dashboard's choice of decorations (its colours are used here too)")
+    p.add_argument("--holiday-colours", default="yes", choices=["yes", "no"])
     for part in dashboard.COLOUR_PARTS:
         p.add_argument("--" + part, default="")
     args = p.parse_args(argv)
@@ -259,8 +248,17 @@ def main(argv=None):
     for i in entries:
         if i["source"] == "wikipedia" and not args.wikipedia_file:
             i["picture"] = picture(i["raw"], args.cache)
-    colours = dashboard.theme_css(args.theme, {k: getattr(args, k) for k in dashboard.COLOUR_PARTS})
-    page = render(entries, today, args.title, dashboard.logo_data(args.logo), colours, font_css())
+    holiday = None   # the holiday's colours, as on the dashboard ("THEME LIGHTS" in the file)
+    if args.holiday_colours == "yes" and args.occasion_file:
+        try:
+            with open(args.occasion_file, encoding="utf-8") as f:
+                words = f.read().split()
+            holiday = words[-1] if words and words[0] != "none" else None
+        except OSError:
+            pass
+    colours = dashboard.theme_css(args.theme, {k: getattr(args, k) for k in dashboard.COLOUR_PARTS},
+                                  holiday)
+    page = render(entries, today, args.title, dashboard.logo_data(args.logo), colours, dashboard.font_css())
     with open(args.out + ".tmp", "w", encoding="utf-8") as f:
         f.write(page)
     os.chmod(args.out + ".tmp", 0o644)

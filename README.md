@@ -405,6 +405,29 @@ sharing calendars externally (Admin console > Apps > Google Workspace > Calendar
 settings), at least for that calendar's owner. The Pi's clock and time zone must be right as well
 (they are if the bell times are right).
 
+## This day in history (Pi 3 B+, 4, 5)
+
+A slide with eight things that happened on today's date, shown once each time round the
+slideshow (halfway through). It uses the dashboard's colours, and on holidays its theme too:
+the same lights and falling snow, hearts, leaves and so on. It works with or without the
+dashboard. Turn it off with **Show the "This day in history" slide** on the settings page
+(`THISDAY=no`).
+
+The entries come from two places:
+
+- **The school's own list**, `thisday.csv`: one row per entry, with the columns `Date` (like
+  `12-11`), `Year`, `Kind` and `Text`. Add your own (school milestones, alumni, local history),
+  or delete any you don't want, then run `sudo ./install.sh` again.
+- **Wikipedia's "On this day"** (up to half of them), read once a day. Entries about anything
+  sexual, massacres, terror attacks, murders and the like are left out (wars and other plain
+  history stay in). Turn this off with **Add entries from Wikipedia** (`THISDAY_WIKIPEDIA=no`)
+  to show only the school's list.
+
+`sudo av-display --thisday` lists today's entries, and anything that was filtered out.
+
+The dashboard and this slide use the school website's fonts, Alike and Inter (in `fonts/`, free
+under the SIL Open Font License), so they look right without the internet.
+
 ## Settings page (in a web browser)
 
 Instead of editing the settings file, anyone on the school network can open the Pi's settings
@@ -491,6 +514,8 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_SCROLL` | `yes` | Lists too long for their box scroll slowly; `no` = they end in "+ 3 more" |
 | `DASHBOARD_UPCOMING_DAYS` | `7` | The events box also lists this many days ahead; `0` = today only |
 | `DASHBOARD_EMPTY_SLIDE` | `yes` | No lessons or clubs to show: one of the slideshow's photos fills that box |
+| `THISDAY` | `yes` | Show the "This day in history" slide once each time round |
+| `THISDAY_WIKIPEDIA` | `yes` | Add entries from Wikipedia to the school's own list (filtered) |
 | `MPV_OPTIONS` | *(empty)* | Extra mpv options, e.g. `"--drm-connector=HDMI-A-2"` for the second HDMI port, `"--video-rotate=90"` for a portrait screen |
 
 `/etc/av-display.conf` can only be read by root, since it may hold the share's password.
@@ -542,6 +567,8 @@ mogrify -resize 1920x1080\> *.jpg
 - `infobar.lua`: the date/time/weather strip (installed in `/usr/local/lib/av-display/`)
 - `weather.py`: gets the weather for the strip and the dashboard (installed in `/usr/local/lib/av-display/`)
 - `dashboard.py`: builds the dashboard from the sheets (installed in `/usr/local/lib/av-display/`)
+- `thisday.py`, `thisday.csv`: the "This day in history" slide, and the school's own list of entries
+- `fonts/`: the school website's fonts (Alike, Inter) for the dashboard and that slide
 - `dashboard-template.xlsx`: a starter schedule to upload to Google Sheets
 - `dashboard-sample/`: the same examples as `.csv` files
 - `web.py`, `av-display-web.service`: the settings page (port 80)
