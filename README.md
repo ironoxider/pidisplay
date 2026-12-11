@@ -214,11 +214,24 @@ scrolls, the snow falls behind the boxes.)
 - **Logo:** on the settings page, under **Logo (for the dashboard)**, choose the picture. It is
   shown before the school name. A PNG with a see-through background in white or a light colour
   looks best on the dark blue header (about 300 pixels tall is plenty).
-- **Decorations:** strings of twinkling coloured lights along the top and bottom of the header, and
-  snow falling across the dashboard. They move: the Pi draws them live over the dashboard picture.
-  `DASHBOARD_DECORATIONS=auto` (the default) shows them from 1 December to 6 January; set `both`,
-  `lights`, `snow` or `none` to choose yourself (also on the settings page). On a Pi 3, if videos
-  start to stutter, use `lights` only. They only appear on the dashboard slide, not on photos.
+- **Decorations:** strings of twinkling lights along the top and bottom of the header, and
+  something moving across the dashboard. They move: the Pi draws them live over the dashboard
+  picture, and only on the dashboard slide, not on photos. Pick one on the settings page
+  (**Decorations**) or with `DASHBOARD_DECORATIONS`:
+
+  | Theme | Lights | Moving | With `auto` |
+  |---|---|---|---|
+  | `winter` | multicoloured | falling snow | 1 December - 6 January |
+  | `valentine` | red, pink and white | drifting hearts | 7 - 14 February |
+  | `fireworks` | red, white and blue | a few small fireworks (one or two at a time) | 1 - 4 July, and the last school day before a break |
+  | `none` | | | the rest of the year |
+
+  `auto` (the default) changes them by itself. On the **last school day before a break**
+  (February break, spring break, winter break, summer) it shows fireworks, keeping the season's
+  lights. A break is when the next school day is 5 or more days away, going by the "No school"
+  days in the sheet or calendar (so a normal or long weekend doesn't count). Turn that off with
+  `DASHBOARD_BREAK_FIREWORKS=no`. `lights` and `snow` show the winter lights or the snow alone:
+  on a Pi 3, if videos start to stutter, use `lights`.
 
 ### Colours
 
@@ -447,7 +460,8 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD` | `yes` | The "Today" dashboard slide (Pi 3 B+, 4, 5) |
 | `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
 | `DASHBOARD_LOGO` | `/var/lib/av-display/logo.png` | The logo (uploaded on the settings page) |
-| `DASHBOARD_DECORATIONS` | `auto` | Lights and snow: `auto` (1 Dec - 6 Jan), `both`, `lights`, `snow`, `none` |
+| `DASHBOARD_DECORATIONS` | `auto` | `auto` (by the date), `winter`, `valentine`, `fireworks`, `none`, `lights`, `snow` |
+| `DASHBOARD_BREAK_FIREWORKS` | `yes` | With `auto`: fireworks on the last school day before a break |
 | `DASHBOARD_THEME` | `hudson` | Colours: `hudson` (red, gold, black) or `navy` (blue) |
 | `DASHBOARD_BACKGROUND`, `_HEADER`, `_CARDS`, `_TEXT`, `_HIGHLIGHT` | *(empty)* | A colour like `#9E1B2C` for that part instead of the theme's |
 | `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |

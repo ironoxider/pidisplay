@@ -1,7 +1,8 @@
 -- AV Display info bar for mpv: date, time and weather in a strip along the bottom (or top)
 -- of the screen, on photos only. Hidden on videos and on web-page slides.
 -- On the dashboard slide it draws a live clock in the dashboard's header instead, and the
--- seasonal decorations: strings of twinkling lights along the header and falling snow.
+-- seasonal decorations: strings of twinkling lights along the header, and falling snow,
+-- drifting hearts or small fireworks.
 -- Lists too long for their card scroll slowly: dashboard.py cuts a strip for each, and they
 -- are slid through the card's window with mpv's overlay-add (a bitmap overlay, drawn above
 -- everything else, so the snow falls behind the cards while that happens).
@@ -16,8 +17,10 @@ local opts = {
     clock24 = "no",
     bar = "yes",          -- the strip on photos (no = only the dashboard clock)
     dashboard = "",       -- the dashboard picture: gets the header clock
-    decorations = "auto", -- on the dashboard: auto (lights and snow 1 Dec - 6 Jan), both,
-                          -- lights, snow or none
+    decorations = "auto", -- on the dashboard: auto (by the date, see below), winter,
+                          -- valentine, fireworks, lights, snow or none
+    occasion_file = "",   -- dashboard.py writes "break" here on the last day before a break
+    break_fireworks = "yes", -- auto: fireworks on the last school day before a break
     snowflakes = 60,      -- how many (fewer = less work for a Pi 3)
     logo = "",            -- the dashboard's logo: the top string of lights starts after it
     strips = "",          -- dashboard.py's strips.json: the lists that scroll
@@ -91,22 +94,55 @@ local function draw()
 end
 
 -- ---------------------------------------------------------------- decorations
+-- Themes: the lights' colours and what moves across the screen.
+--   winter     lights + falling snow          (auto: 1 Dec - 6 Jan)
+--   valentine  red/pink lights + drifting hearts (auto: 7 - 14 Feb)
+--   fireworks  red/white/blue lights + a few bursts at a time
+--              (auto: 1 - 4 Jul, and the last school day before a break)
+--   lights, snow: the winter lights or the snow on their own (lighter on a Pi 3)
 
 local lights_overlay = mp.create_osd_overlay("ass-events")
 local snow_overlay = mp.create_osd_overlay("ass-events")
 lights_overlay.z, snow_overlay.z, overlay.z = 1, 2, 3   -- snow over the lights, clock on top
 local snow_timer, lights_timer = nil, nil
 local flakes = {}
+local bursts = {}
+local next_burst = 0
 local last_frame = nil
+local current = nil   -- the theme now on screen
 
-local function wanted(kind)
+local PARTS = {
+    winter = { lights = "winter", fall = "snow" },
+    lights = { lights = "winter" },
+    snow = { fall = "snow" },
+    valentine = { lights = "valentine", fall = "hearts" },
+    fireworks = { lights = "fireworks", fall = "fireworks" },
+}
+
+local function occasion()   -- what dashboard.py found in the schedule ("break" or "")
+    local f = opts.occasion_file ~= "" and io.open(opts.occasion_file, "r")
+    if not f then return "" end
+    local s = f:read("*l") or ""
+    f:close()
+    return s
+end
+
+local function theme_now()   -- -> theme name, light colours (nil = no decorations)
     local d = opts.decorations
-    if d == "auto" then
-        local month, day = tonumber(os.date("%m")), tonumber(os.date("%d"))
-        if not (month == 12 or (month == 1 and day <= 6)) then return false end
-        return true
+    if d == "both" then d = "winter" end
+    if d ~= "auto" then
+        local p = PARTS[d]
+        return p and d or nil, p and p.lights
     end
-    return d == "both" or d == kind
+    local month, day = tonumber(os.date("%m")), tonumber(os.date("%d"))
+    local season = nil
+    if month == 12 or (month == 1 and day <= 6) then season = "winter"
+    elseif month == 2 and day >= 7 and day <= 14 then season = "valentine"
+    elseif month == 7 and day <= 4 then season = "fireworks" end
+    if opts.break_fireworks == "yes" and occasion() == "break" then
+        return "fireworks", season or "fireworks"   -- the season's lights stay
+    end
+    return season, season
 end
 
 local function canvas_width()
@@ -126,9 +162,22 @@ local function circle(r)
         r - k, r - k, r)                     -- left to top
 end
 
--- Bulb colours (ASS colours are &HBBGGRR&): red, green, gold, blue, warm white.
-local BULBS = { "&H3A3AFF&", "&H48D14A&", "&H1ACCFF&", "&HFF8F2A&", "&HC8F2FF&" }
-local DIM = { "&H1A1A70&", "&H205E21&", "&H0A5A72&", "&H723F12&", "&H5A6C72&" }
+-- A heart in a 100 x 90 box (drawn at a scale, so its size is set with \fscx/\fscy).
+local HEART = "m 50 25 b 50 -5 0 -5 0 28 b 0 52 28 66 50 90 b 72 66 100 52 100 28 b 100 -5 50 -5 50 25"
+
+-- Bulb colours (ASS colours are &HBBGGRR&), lit and unlit.
+local BULBS = {
+    -- red, green, gold, blue, warm white
+    winter = { { "&H3A3AFF&", "&H48D14A&", "&H1ACCFF&", "&HFF8F2A&", "&HC8F2FF&" },
+               { "&H1A1A70&", "&H205E21&", "&H0A5A72&", "&H723F12&", "&H5A6C72&" } },
+    -- red, pink, white, deep pink
+    valentine = { { "&H3A2AF0&", "&HC08CFF&", "&HF0F0FF&", "&H8A3CFF&" },
+                  { "&H1A1268&", "&H5A4070&", "&H6A6A72&", "&H401A70&" } },
+    -- red, white, blue
+    fireworks = { { "&H3A3AFF&", "&HF5F5F5&", "&HFF7A2A&" },
+                  { "&H1A1A70&", "&H6A6A6A&", "&H70360F&" } },
+}
+local light_colours = "winter"
 local SPAN, SAG = 150, 16
 
 local function bezier(t, a, b, c, d)
@@ -138,6 +187,7 @@ end
 
 local function draw_lights()
     local width = canvas_width()
+    local lit, dim = BULBS[light_colours][1], BULBS[light_colours][2]
     local out = {}
     local n = 0
     -- Two strings: along the top of the header, and along its bottom edge (y = 128).
@@ -157,12 +207,12 @@ local function draw_lights()
                 n = n + 1
                 local bx = bezier(t, x, c1x, c2x, x1)
                 local by = bezier(t, y, cy, cy, y) + 2
-                local colour = (n % #BULBS) + 1
+                local colour = (n % #lit) + 1
                 local on = math.random() < 0.78
                 if on then   -- soft glow behind a lit bulb
                     out[#out + 1] = string.format(
                         "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\blur6\\1c%s\\1a&H90&\\p1}%s{\\p0}",
-                        bx - 13, by - 7, BULBS[colour], circle(13))
+                        bx - 13, by - 7, lit[colour], circle(13))
                 end
                 -- the socket, then the bulb (a slightly long oval)
                 out[#out + 1] = string.format(
@@ -170,7 +220,7 @@ local function draw_lights()
                     bx - 4, by - 2)
                 out[#out + 1] = string.format(
                     "{\\an7\\pos(%.1f,%.1f)\\fscy140\\bord0\\shad0\\1c%s\\p1}%s{\\p0}",
-                    bx - 6, by + 4, on and BULBS[colour] or DIM[colour], circle(6))
+                    bx - 6, by + 4, on and lit[colour] or dim[colour], circle(6))
             end
             x = x1
         end
@@ -180,48 +230,141 @@ local function draw_lights()
     lights_overlay:update()
 end
 
-local function new_flake(width, anywhere)
-    local big = math.random() < 0.22
-    return {
+local HEART_COLOURS = { "&H3A2AF0&", "&HC08CFF&", "&H8A3CFF&", "&HD8C8FF&" }
+
+local function new_flake(width, anywhere, kind)
+    local big = math.random() < (kind == "hearts" and 0.45 or 0.22)
+    local fl = {
         x = math.random() * width,
         y = anywhere and math.random() * 1080 or -30 - math.random() * 200,
         size = big and (24 + math.random() * 20) or (2.5 + math.random() * 4),
-        star = big,                          -- a snowflake shape instead of a dot
+        star = big,                          -- a snowflake (or heart) shape instead of a dot
         speed = 35 + math.random() * 60,     -- pixels a second
         sway = 8 + math.random() * 22,
         freq = 0.3 + math.random() * 0.6,
         phase = math.random() * 6.28,
         alpha = string.format("&H%02X&", 0x30 + math.random(0, 0x60)),
+        colour = "&HFFFFFF&",
     }
+    if kind == "hearts" then   -- slower, and in reds and pinks
+        fl.speed = fl.speed * 0.6
+        fl.size = big and (18 + math.random() * 22) or (3 + math.random() * 3)
+        fl.colour = HEART_COLOURS[math.random(#HEART_COLOURS)]
+    end
+    return fl
 end
 
 local card_clip = ""   -- "\\iclip(...)": the cards, while lists scroll (snow falls behind them)
 
-local function draw_snow()
-    local width = canvas_width()
-    local now = mp.get_time()
-    local dt = last_frame and math.min(now - last_frame, 0.25) or 0
-    last_frame = now
+local function draw_falling(out, width, now, dt, kind)
     local count = math.max(0, math.floor(tonumber(opts.snowflakes) or 60))
-    while #flakes < count do flakes[#flakes + 1] = new_flake(width, true) end
+    if kind == "hearts" then count = math.floor(count * 0.6) end   -- hearts are bigger
+    while #flakes < count do flakes[#flakes + 1] = new_flake(width, true, kind) end
     while #flakes > count do table.remove(flakes) end
-    local out = {}
     for i, f in ipairs(flakes) do
         f.y = f.y + f.speed * dt
         if f.y > 1100 then
-            flakes[i] = new_flake(width, false)
+            flakes[i] = new_flake(width, false, kind)
             f = flakes[i]
         end
         local x = f.x + math.sin(now * f.freq + f.phase) * f.sway
-        if f.star then
+        if f.star and kind == "hearts" then
+            out[#out + 1] = string.format(
+                "{\\an5\\pos(%.1f,%.1f)\\frz%.1f\\fscx%.0f\\fscy%.0f\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s{\\p0}",
+                x, f.y, math.sin(now * f.freq + f.phase) * 18, f.size, f.size, f.colour, f.alpha,
+                card_clip, HEART)
+        elseif f.star then
             out[#out + 1] = string.format(
                 "{\\an5\\pos(%.1f,%.1f)\\frz%.0f\\bord0\\shad0\\fnDejaVu Sans\\fs%.0f\\1c&HFFFFFF&\\1a%s%s}\226\157\132",
                 x, f.y, (now * 20 + f.phase * 40) % 360, f.size, f.alpha, card_clip)
         else
             out[#out + 1] = string.format(
-                "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\1c&HFFFFFF&\\1a%s%s\\p1}%s{\\p0}",
-                x - f.size, f.y - f.size, f.alpha, card_clip, circle(f.size))
+                "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s{\\p0}",
+                x - f.size, f.y - f.size, f.colour, f.alpha, card_clip, circle(f.size))
         end
+    end
+end
+
+-- Fireworks: at most two at a time, a new one every 1.5 - 4 s. Each rises for a moment, then
+-- bursts into a small ring of sparks that drift down and fade out within about 2 seconds.
+local SPARKS = { "&H3A3AFF&", "&HF5F5F5&", "&HFF8A3A&", "&H1ACCFF&", "&HC08CFF&", "&H6AE07A&" }
+
+local function new_burst(width, now)
+    local x = 160 + math.random() * (width - 320)
+    local top = 190 + math.random() * 360   -- where it bursts: below the header, upper half
+    local colour = SPARKS[math.random(#SPARKS)]
+    local second = math.random() < 0.35 and SPARKS[math.random(#SPARKS)] or colour
+    local sparks, n = {}, 26 + math.random(0, 10)
+    local speed = 230 + math.random() * 110   -- a burst ends up 100 - 150 pixels from its centre
+    for i = 1, n do
+        local a = (i / n) * 6.283 + math.random() * 0.15
+        local v = speed * (0.75 + math.random() * 0.25)
+        sparks[i] = { dx = math.cos(a) * v, dy = math.sin(a) * v,
+                      colour = (i % 2 == 0) and second or colour }
+    end
+    return { x = x, top = top, start = now, rise = 0.7 + math.random() * 0.3, sparks = sparks }
+end
+
+local function draw_fireworks(out, width, now)
+    if now >= next_burst and #bursts < 2 then
+        bursts[#bursts + 1] = new_burst(width, now)
+        next_burst = now + 1.5 + math.random() * 2.5
+    end
+    local keep = {}
+    for _, b in ipairs(bursts) do
+        local t = now - b.start
+        if t < b.rise then   -- the rocket: a small bright dot with a short fading trail
+            local p = t / b.rise
+            local y = 1080 - (1080 - b.top) * (1 - (1 - p) * (1 - p))
+            for k = 0, 3 do
+                local yk = y + k * 14
+                out[#out + 1] = string.format(
+                    "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\blur1\\1c&HB0E8FF&\\1a&H%02X&%s\\p1}%s{\\p0}",
+                    b.x - 3 + k * 0.3, yk - 3, 0x20 + k * 0x38, card_clip, circle(3 - k * 0.5))
+            end
+            keep[#keep + 1] = b
+        elseif t < b.rise + 2.2 then
+            local s = t - b.rise
+            local fade = math.min(255, math.floor(0x08 + (s / 2.2) ^ 2.2 * 0xF7))
+            local r = math.max(1.8, 4.6 - s * 1.3)
+            local function at(t, sp)   -- where a spark is t seconds after the burst
+                local drag = (1 - math.exp(-2.2 * t)) / 2.2   -- sparks slow down
+                return b.x + sp.dx * drag, b.top + sp.dy * drag + 30 * t * t   -- and fall a little
+            end
+            for _, sp in ipairs(b.sparks) do
+                for k, back in ipairs({ 0, 0.07, 0.14 }) do   -- the spark and a short trail
+                    if s > back then
+                        local px, py = at(s - back, sp)
+                        local rk = r * (1 - (k - 1) * 0.3)
+                        out[#out + 1] = string.format(
+                            "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\blur1.2\\1c%s\\1a&H%02X&%s\\p1}%s{\\p0}",
+                            px - rk, py - rk, sp.colour, math.min(255, fade + (k - 1) * 0x40),
+                            card_clip, circle(rk))
+                    end
+                end
+            end
+            if s < 0.25 then   -- the flash
+                out[#out + 1] = string.format(
+                    "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\blur12\\1c&HE0F4FF&\\1a&H%02X&%s\\p1}%s{\\p0}",
+                    b.x - 26, b.top - 26, math.floor(0x70 + s * 4 * 0x8F), card_clip, circle(26))
+            end
+            keep[#keep + 1] = b
+        end
+    end
+    bursts = keep
+end
+
+local function draw_snow()   -- (every frame: snow, hearts or fireworks)
+    local width = canvas_width()
+    local now = mp.get_time()
+    local dt = last_frame and math.min(now - last_frame, 0.25) or 0
+    last_frame = now
+    local out = {}
+    local kind = current and PARTS[current] and PARTS[current].fall
+    if kind == "fireworks" then
+        draw_fireworks(out, width, now)
+    elseif kind then
+        draw_falling(out, width, now, dt, kind)
     end
     snow_overlay.res_x, snow_overlay.res_y = width, 1080
     snow_overlay.data = table.concat(out, "\n")
@@ -229,21 +372,22 @@ local function draw_snow()
 end
 
 local function decorations(on)
-    if on and wanted("lights") then
-        if not lights_timer then
-            draw_lights()
-            lights_timer = mp.add_periodic_timer(0.7, draw_lights)   -- twinkle
-        end
-    elseif lights_timer then
-        lights_timer:kill(); lights_timer = nil; lights_overlay:remove()
+    local theme, colours = nil, nil
+    if on then theme, colours = theme_now() end
+    if theme ~= current or (colours or "winter") ~= light_colours then   -- start afresh
+        if lights_timer then lights_timer:kill(); lights_timer = nil; lights_overlay:remove() end
+        if snow_timer then snow_timer:kill(); snow_timer = nil; snow_overlay:remove() end
+        flakes, bursts, next_burst = {}, {}, 0
+        current, light_colours = theme, colours or "winter"
     end
-    if on and wanted("snow") then
-        if not snow_timer then
-            last_frame = nil
-            snow_timer = mp.add_periodic_timer(1 / 24, draw_snow)
-        end
-    elseif snow_timer then
-        snow_timer:kill(); snow_timer = nil; snow_overlay:remove()
+    local parts = theme and PARTS[theme] or {}
+    if parts.lights and not lights_timer then
+        draw_lights()
+        lights_timer = mp.add_periodic_timer(0.7, draw_lights)   -- twinkle
+    end
+    if parts.fall and not snow_timer then
+        last_frame = nil
+        snow_timer = mp.add_periodic_timer(1 / 24, draw_snow)
     end
 end
 
@@ -390,6 +534,6 @@ mp.observe_property("osd-dimensions", "native", function()
 end)
 mp.add_periodic_timer(5, function()   -- keeps the clock and weather current
     draw()
-    decorations(showing == "clock")      -- (and starts/stops them on 1 Dec / 7 Jan)
+    decorations(showing == "clock")      -- (and changes them with the date)
     scroll_update()
 end)

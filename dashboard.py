@@ -478,11 +478,27 @@ def school_day(rows, bells, day):
 
 
 def next_school_day(rows, bells, day):
-    for i in range(1, 15):
+    for i in range(1, 120):   # (a long break, or the summer)
         d = day + dt.timedelta(days=i)
         if school_day(rows, bells, d):
             return d
     return day + dt.timedelta(days=1)
+
+
+BREAK_DAYS = 5   # the next school day this many days away (or more): today starts a break
+
+
+def occasion(rows, now):
+    """"break" on the last school day before a break (February break, spring break, summer...),
+    for the fireworks; "" otherwise. A plain weekend, even a long one, is not a break."""
+    today = now.date()
+    bells = bell_schedule(rows["bells"])
+    if not school_day(rows, bells, today):
+        return ""
+    for i in range(1, BREAK_DAYS):
+        if school_day(rows, bells, today + dt.timedelta(days=i)):
+            return ""
+    return "break"
 
 
 def period_of(row, bells):
@@ -570,8 +586,8 @@ def upcoming(rows, bells, today, now_min, days):
         day = today + dt.timedelta(days=n)
         items = timeline(rows, bells, day, later=True)
         all_day = {i["title"] for i in items if i["sort"] < 0}
-        items = [i for i in items if not (i["sort"] < 0 and i["title"] in seen)]
-        seen = all_day
+        if items or day.weekday() < 5:   # (an empty weekend doesn't end a break)
+            seen, items = all_day, [i for i in items if not (i["sort"] < 0 and i["title"] in seen)]
         if items:
             later += [{"head": day_heading(day, today)}] + items
     if not later:
@@ -623,7 +639,7 @@ def plan(rows, now, name_style, between_periods, upcoming_days=0):
             "Weekend" if today.weekday() >= 5 else "Today")
         if bells:
             view["status_sub"] = f"Back {nxt.strftime('%A, %B')} {nxt.day}"
-        days = max(upcoming_days, (nxt - today).days)
+        days = max(upcoming_days, min((nxt - today).days, 15))
         view["timeline_title"], view["timeline"] = upcoming(rows, bells, today, now_min, days)
         return view
 
@@ -1110,6 +1126,7 @@ def main(argv=None):
     common_args(b)
     b.add_argument("--out", required=True, help="the dashboard page (.html)")
     b.add_argument("--mode-file", required=True)
+    b.add_argument("--occasion-file", default="", help="gets \"break\" on the last day before a break")
     b.add_argument("--scroll", default="no", choices=["yes", "no"], help="long lists scroll (mpv)")
     c = sub.add_parser("check")
     common_args(c)
@@ -1142,7 +1159,8 @@ def main(argv=None):
         missing = [s for s in args.source if s not in cache.get("sources", {})]
         for s in missing:
             print(f"{s}: could not be read (see the message above)")
-        print(f"\nAt {now:%A %H:%M}: {view['status']} – {view['status_sub']}")
+        print(f"\nAt {now:%A %H:%M}: {view['status']} – {view['status_sub']}"
+              + ("  (last day before a break: fireworks)" if occasion(rows, now) else ""))
         for sec in view["focus"]:
             print(f"  {sec['heading']}: " + ", ".join(i["title"] for i in sec["items"]))
         print(f"  {view['timeline_title']}: " + ", ".join(
@@ -1165,6 +1183,11 @@ def main(argv=None):
         os.chmod(tmp, 0o644)   # Chromium reads it as the avdisplay user
         os.replace(tmp, args.out)
         print("changed")
+    if args.occasion_file:
+        with open(args.occasion_file + ".tmp", "w") as f:
+            f.write(occasion(rows, now) + "\n")
+        os.chmod(args.occasion_file + ".tmp", 0o644)
+        os.replace(args.occasion_file + ".tmp", args.occasion_file)
     mode = "exclusive" if view["exclusive"] else "rotate"
     with open(args.mode_file + ".tmp", "w") as f:
         f.write(mode + "\n")

@@ -58,6 +58,7 @@ DASHBOARD=no
 DASHBOARD_TITLE=
 DASHBOARD_LOGO=/var/lib/av-display/logo.png   # uploaded on the settings page
 DASHBOARD_DECORATIONS=auto
+DASHBOARD_BREAK_FIREWORKS=yes
 DASHBOARD_THEME=hudson
 DASHBOARD_BACKGROUND=
 DASHBOARD_HEADER=
@@ -92,6 +93,7 @@ DASH_HTML=$RUN_DIR/dashboard.html
 DASH_PNG=$DASH_DIR/dashboard.png
 DASH_MODE=$RUN_DIR/dashboard-mode
 DASH_STRIPS=$RUN_DIR/strips/strips.json   # long lists that scroll (in RAM): where they are
+DASH_OCCASION=$RUN_DIR/dashboard-occasion   # "break" on the last day before a break
 DASH_SLIDES=$RUN_DIR/slides.list   # the slideshow's photos: one fills an empty lessons box
 SCREEN_FILE=$RUN_DIR/screen-size    # the screen's size in pixels, written by infobar.lua
 PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as root
@@ -194,7 +196,7 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local bar=()
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-screen_file=$SCREEN_FILE")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-screen_file=$SCREEN_FILE")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -364,7 +366,7 @@ dashboard_loop() {
     mkdir -p "$DASH_DIR" "${DASH_STRIPS%/*}"
     while true; do
         out=$(python3 -I "$LIB/dashboard.py" build "${DASH_ARGS[@]}" --scroll "$DASH_SCROLL" \
-              --out "$DASH_HTML" --mode-file "$DASH_MODE")
+              --out "$DASH_HTML" --mode-file "$DASH_MODE" --occasion-file "$DASH_OCCASION")
         # Again when the page changed, or the screen turned out to be a different size.
         if [ "$out" = changed ] || [ ! -s "$DASH_PNG" ] ||
            { [ "$DASH_SCROLL" = yes ] && [ "$(screen_scale)" != "$DASH_SCALE" ]; }; then
