@@ -196,6 +196,17 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
 The rest of the time it is shown first and then after every `DASHBOARD_EVERY` photos/videos. With
 `DASHBOARD_SHEETS` empty it still works, as a clock and weather screen.
 
+### Logo and seasonal decorations
+
+- **Logo:** on the settings page, under **Logo (for the dashboard)**, choose the picture. It is
+  shown before the school name. A PNG with a see-through background in white or a light colour
+  looks best on the dark blue header (about 300 pixels tall is plenty).
+- **Decorations:** strings of twinkling coloured lights along the top and bottom of the header, and
+  snow falling across the dashboard. They move: the Pi draws them live over the dashboard picture.
+  `DASHBOARD_DECORATIONS=auto` (the default) shows them from 1 December to 6 January; set `both`,
+  `lights`, `snow` or `none` to choose yourself (also on the settings page). On a Pi 3, if videos
+  start to stutter, use `lights` only. They only appear on the dashboard slide, not on photos.
+
 ### The schedule sheet
 
 Make one Google Sheet (or several, e.g. one the music department keeps and one the office keeps)
@@ -375,6 +386,8 @@ run `sudo systemctl restart av-display`:
 | `PAGE_ZOOM` | `1` | Make web page text bigger, e.g. `1.5` |
 | `DASHBOARD` | `yes` | The "Today" dashboard slide (Pi 3 B+, 4, 5) |
 | `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
+| `DASHBOARD_LOGO` | `/var/lib/av-display/logo.png` | The logo (uploaded on the settings page) |
+| `DASHBOARD_DECORATIONS` | `auto` | Lights and snow: `auto` (1 Dec - 6 Jan), `both`, `lights`, `snow`, `none` |
 | `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |
 | `DASHBOARD_CALENDARS` | *(empty)* | Google Calendar IDs with events and games; `sports:` in front of a calendar of games |
 | `GOOGLE_KEY_FILE` | `/etc/av-display-google.json` | Service account key for reading the sheets |

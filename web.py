@@ -63,7 +63,9 @@ SETTINGS = [
     ]),
     ("Dashboard", [
         ("DASHBOARD", "Show the dashboard slide", "yesno", "Pi 3 B+, 4 or 5 on the current OS."),
-        ("DASHBOARD_TITLE", "Title", "text", "Shown at the top of the dashboard."),
+        ("DASHBOARD_TITLE", "Title", "text", "Shown at the top of the dashboard. The logo is uploaded further down."),
+        ("DASHBOARD_DECORATIONS", "Seasonal decorations", ["auto", "both", "lights", "snow", "none"],
+         "Twinkling lights along the top and falling snow. auto = 1 December to 6 January."),
         ("DASHBOARD_SHEETS", "Google Sheets", "lines", "One link per line. Tabs: Bells, Lessons, Clubs, Sports, Events."),
         ("DASHBOARD_CALENDARS", "Google Calendars", "lines", "One Calendar ID per line. Put sports: in front of a calendar of games."),
         ("DASHBOARD_EVERY", "Show it after every (slides)", "int", ""),
@@ -86,6 +88,7 @@ SETTINGS = [
         ("PAGE_ZOOM", "Zoom", "number", "1.5 makes small text bigger."),
     ]),
     ("Advanced", [
+        ("DASHBOARD_LOGO", "Logo file", "text", "Where the uploaded logo is kept."),
         ("PLAYER", "Player", ["auto", "mpv", "omxplayer"], "auto is right for almost every Pi."),
         ("AUDIO", "Video sound (omxplayer)", ["hdmi", "local", "both"], ""),
         ("MPV_OPTIONS", "Extra mpv options", "text", "e.g. --drm-connector=HDMI-A-2 for the second HDMI port, --video-rotate=90 for a portrait screen."),
@@ -261,6 +264,24 @@ def save_key(path, text):
     return None
 
 
+LOGO_KINDS = [(b"\x89PNG", "png"), (b"\xff\xd8", "jpeg"), (b"GIF8", "gif")]
+
+
+def logo_path(values):
+    return values.get("DASHBOARD_LOGO") or os.path.join(STATE_DIR, "logo.png")
+
+
+def logo_kind(data):
+    for magic, kind in LOGO_KINDS:
+        if data.startswith(magic):
+            return kind
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if b"<svg" in data[:2000]:
+        return "svg+xml"
+    return None
+
+
 def addresses():
     try:
         out = run(["hostname", "-I"], timeout=5).split()
@@ -418,6 +439,25 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
         body += "</div>"
     body += ('<div class="sticky actions"><button>Save and restart the slideshow</button>'
              '<span class="help">The screen goes dark for a few seconds while it restarts.</span></div></form>')
+    logo = logo_path(values)
+    has_logo = os.path.isfile(logo)
+    body += ('<div class="card"><h2>Logo (for the dashboard)</h2>%s'
+             '<p class="help">A PNG with a see-through background looks best (white or light-coloured, since '
+             'the header is dark blue). It appears before the title within a minute.</p>'
+             '<div class="actions"><label class="button quiet" style="background:#e6ebf1;color:inherit">'
+             'Choose a logo<input type=file id=logofile accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden></label>'
+             '%s<span class="help" id=logomsg></span></div>'
+             '<script>document.getElementById("logofile").onchange=function(e){var f=e.target.files[0];if(!f)return;'
+             'var m=document.getElementById("logomsg");m.textContent="Uploading...";var x=new XMLHttpRequest();'
+             'x.open("POST","/logo");x.setRequestHeader("X-CSRF",%s);x.onloadend=function(){'
+             'if(x.status===200)location.reload();else m.textContent=x.responseText||"Upload failed"};x.send(f)};</script>'
+             '</div>') % (
+        ('<p><img src="/logo.png?%d" alt="Current logo" style="max-height:88px;max-width:260px;'
+         'background:#13243A;padding:10px;border-radius:8px"></p>' % int(os.path.getmtime(logo))) if has_logo else
+        '<p>No logo yet.</p>',
+        ('<form method="post" action="/logo-delete" style="margin:0"><input type=hidden name=csrf value="%s">'
+         '<button class="quiet">Remove logo</button></form>' % csrf) if has_logo else "",
+        json.dumps(csrf))
     email = key_email(key_file(values))
     body += ('<div class="card"><h2>Google key (for the dashboard)</h2>'
              '<p>%s</p>'
@@ -593,6 +633,15 @@ class Handler(BaseHTTPRequestHandler):
                 ctype = {"jpg": "image/jpeg", "jpeg": "image/jpeg"}.get(ext, "image/" + ext)
                 with open(full, "rb") as f:
                     return self.send(f.read(), ctype=ctype)
+        if path == "/logo.png":
+            logo = logo_path(read_settings())
+            if os.path.isfile(logo):
+                with open(logo, "rb") as f:
+                    data = f.read()
+                kind = logo_kind(data)
+                if kind:
+                    return self.send(data, ctype="image/" + kind,
+                                     headers=[("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")])
         if path == "/preview.png" and os.path.exists(PREVIEW):
             with open(PREVIEW, "rb") as f:
                 return self.send(f.read(), ctype="image/png")
@@ -610,6 +659,8 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         if path == "/upload":
             return self.upload(url)
+        if path == "/logo":
+            return self.upload_logo()
         form = self.form()
         if form is None:
             return self.send(b"Too large", 413, ctype="text/plain")
@@ -655,6 +706,11 @@ class Handler(BaseHTTPRequestHandler):
             restart_slideshow()
             names = ", ".join(ALL[k][0] for k in changes)
             return self.send(settings_page(read_settings(), csrf, "Saved (%s). The slideshow is restarting." % names))
+        if path == "/logo-delete":
+            logo = logo_path(values)
+            if os.path.isfile(logo):
+                os.remove(logo)
+            return self.send(settings_page(values, csrf, "Logo removed. The dashboard updates within a minute."))
         if path == "/delete":
             name = form.get("name", "")
             full = os.path.join(UPLOAD_DIR, name)
@@ -735,6 +791,36 @@ def upload(self, url):
 
 
 Handler.upload = upload
+
+
+def upload_logo(self):
+    """POST /logo with the picture as the body."""
+    def fail(status, text):
+        self.close_connection = True
+        return self.send(text, status, ctype="text/plain; charset=utf-8")
+    token, csrf = self.session()
+    if not token or not hmac.compare_digest(self.headers.get("X-CSRF", ""), csrf):
+        return fail(403, "Signed out: reload the page and sign in again.")
+    try:
+        length = int(self.headers.get("Content-Length") or -1)
+    except ValueError:
+        length = -1
+    if length < 0 or length > 3 * 1024 * 1024:
+        return fail(413, "The logo must be smaller than 3 MB.")
+    data = self.rfile.read(length)
+    if len(data) != length or not logo_kind(data):
+        return fail(400, "That isn't a PNG, JPEG, GIF, WebP or SVG picture.")
+    path = logo_path(read_settings())
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    self.send("ok", ctype="text/plain")
+
+
+Handler.upload_logo = upload_logo
 
 
 def main():

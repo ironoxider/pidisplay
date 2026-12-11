@@ -680,6 +680,7 @@ body { background: #0E1A2B; color: #F2F5F9;
        font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; }
 header { height: 128px; display: flex; align-items: center; padding: 0 56px;
          background: #13243A; border-bottom: 3px solid #2B4A70; }
+header .logo { height: 88px; max-width: 260px; object-fit: contain; margin-right: 26px; }
 header .title { font-size: 50px; font-weight: 700; letter-spacing: .5px; }
 header .date { font-size: 34px; color: #A9B9CC; margin-left: 28px; padding-left: 28px;
                border-left: 2px solid #34506F; }
@@ -802,12 +803,35 @@ def render_timeline(title, items, limit):
     return f'<div class="card tl"><h2>{e(title)}</h2>{body}</div>'
 
 
-def render(view, weather, title, now):
+def logo_data(path):
+    """The logo as a data: URL (PNG, JPEG, GIF, WebP or SVG), or "" if there isn't one."""
+    import base64
+    try:
+        with open(path, "rb") as f:
+            data = f.read(3 * 1024 * 1024)
+    except (OSError, TypeError):
+        return ""
+    if data.startswith(b"\x89PNG"):
+        kind = "image/png"
+    elif data.startswith(b"\xff\xd8"):
+        kind = "image/jpeg"
+    elif data.startswith(b"GIF8"):
+        kind = "image/gif"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        kind = "image/webp"
+    elif b"<svg" in data[:2000]:
+        kind = "image/svg+xml"
+    else:
+        return ""
+    return "data:%s;base64,%s" % (kind, base64.b64encode(data).decode())
+
+
+def render(view, weather, title, now, logo=""):
     date = f"{now.strftime('%A, %B')} {now.day}"
     now_cls = "card now passing" if view["status"] == "Passing time" else "card now"
     nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>
-<header><div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
+<header>{f'<img class="logo" src="{logo}" alt="">' if logo else ""}<div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
 <main>
  <div class="{now_cls}"><div class="status">{e(view["status"])}</div><div class="sub">{e(view["status_sub"])}</div>{nxt}</div>
  <div class="card focus">{render_focus(view["focus"], 9)}</div>
@@ -826,6 +850,7 @@ def common_args(p):
     p.add_argument("--fetch-minutes", type=float, default=5)
     p.add_argument("--weather", default="/run/av-display/weather.json")
     p.add_argument("--title", default="")
+    p.add_argument("--logo", default="", help="picture shown before the title")
     p.add_argument("--names", default="initial", choices=["initial", "first", "full"])
     p.add_argument("--between-periods", default="yes", choices=["yes", "no"])
     p.add_argument("--now", help="pretend it is this time, e.g. '2026-12-09 10:52' (testing)")
@@ -862,7 +887,7 @@ def main(argv=None):
         print(f"  {view['timeline_title']}: " + ", ".join(f"{i['when']} {i['title']}" for i in view["timeline"]))
         return 0 if not missing else 1
 
-    page = render(view, load_weather(args.weather), args.title, now)
+    page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo))
     try:
         with open(args.out, encoding="utf-8") as f:
             changed = f.read() != page

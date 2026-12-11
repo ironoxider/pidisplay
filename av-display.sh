@@ -56,6 +56,8 @@ PAGE_MINUTES=5
 PAGE_ZOOM=1
 DASHBOARD=no
 DASHBOARD_TITLE=
+DASHBOARD_LOGO=/var/lib/av-display/logo.png   # uploaded on the settings page
+DASHBOARD_DECORATIONS=auto
 DASHBOARD_SHEETS=
 DASHBOARD_CALENDARS=
 GOOGLE_KEY_FILE=/etc/av-display-google.json
@@ -180,7 +182,7 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local bar=()
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -286,7 +288,7 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
     local src
     DASH_ARGS=(--key "$GOOGLE_KEY_FILE" --cache "$STATE_DIR/dashboard-cache.json"
                --fetch-minutes "$DASHBOARD_FETCH_MINUTES" --weather "$RUN_DIR/weather.json"
-               --title "$DASHBOARD_TITLE" --names "$DASHBOARD_NAMES"
+               --title "$DASHBOARD_TITLE" --logo "$DASHBOARD_LOGO" --names "$DASHBOARD_NAMES"
                --between-periods "$DASHBOARD_BETWEEN_PERIODS")
     for src in $DASHBOARD_SHEETS; do DASH_ARGS+=(--source "$src"); done
     for src in $DASHBOARD_CALENDARS; do DASH_ARGS+=(--source "calendar:$src"); done

@@ -76,6 +76,13 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-cal.$$
         echo "Added the Google Calendar setting to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD=' /etc/av-display.conf && ! grep -q '^DASHBOARD_DECORATIONS=' /etc/av-display.conf; then
+        # Added later: logo and decorations, after DASHBOARD_TITLE.
+        sed -n '/^# A logo before the title/,/^DASHBOARD_DECORATIONS=/p' av-display.conf >/tmp/av-deco.$$
+        sed -i '/^DASHBOARD_TITLE=/r /tmp/av-deco.'$$ /etc/av-display.conf
+        rm -f /tmp/av-deco.$$
+        echo "Added the logo and seasonal decoration settings to /etc/av-display.conf"
+    fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
         echo "Network folder is now checked every 2 minutes (was the old default of 15)"
