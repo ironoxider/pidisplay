@@ -26,10 +26,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dashboard  # noqa: E402  (the colours, the logo)
 
+# The school website's fonts (Alike for headings, Inter for text), kept in fonts/ so the
+# slide looks right with no internet. Both are free (SIL Open Font License).
+FONTS = os.path.join(HERE, "fonts")
+
 WIKIPEDIA = "https://en.wikipedia.org/api/rest_v1/feed/onthisday/selected/{m:02d}/{d:02d}"
 USER_AGENT = "AV-Display/1.0 (school lobby display; https://github.com/ironoxider/pidisplay)"
-SHOW = 4             # entries on the slide
-FROM_WIKIPEDIA = 2   # of which (at most) this many from Wikipedia
+SHOW = 8             # entries on the slide
+FROM_WIKIPEDIA = 4   # of which (at most) this many from Wikipedia
 
 # Never shown, from Wikipedia. Words are matched at the start of a word ("sex" also
 # catches "sexual", "sexually"), in the entry and in the titles of the pages it links to.
@@ -49,40 +53,6 @@ BLOCKED = [
     "extermination", "starvation",
 ]
 _BLOCKED = re.compile(r"(?i)\b(" + "|".join(re.escape(w) for w in BLOCKED) + r")")
-
-# Small pictures for the school's own entries (by their Kind column).
-ICONS = {
-    "space": '<circle cx="32" cy="32" r="14" fill="#C9D3DF"/><circle cx="27" cy="28" r="3" fill="#9AA6B4"/>'
-             '<circle cx="37" cy="37" r="2" fill="#9AA6B4"/><ellipse cx="32" cy="32" rx="26" ry="8" '
-             'fill="none" stroke="var(--hi)" stroke-width="3" transform="rotate(-20 32 32)"/>',
-    "science": '<path d="M24 8h16M27 8v16L14 50a4 4 0 0 0 4 6h28a4 4 0 0 0 4-6L37 24V8" fill="none" '
-               'stroke="var(--hi)" stroke-width="3.5" stroke-linejoin="round"/><path d="M19 44h26l4 8H15z" '
-               'fill="var(--hi)" opacity=".6"/>',
-    "invention": '<path d="M32 8a16 16 0 0 0-9 29v7h18v-7a16 16 0 0 0-9-29z" fill="var(--hi)" opacity=".85"/>'
-                 '<rect x="24" y="47" width="16" height="4" rx="2" fill="#C9D3DF"/>'
-                 '<rect x="26" y="53" width="12" height="4" rx="2" fill="#C9D3DF"/>',
-    "nation": '<path d="M16 8v50" stroke="#C9D3DF" stroke-width="4" stroke-linecap="round"/>'
-              '<path d="M18 10h30l-6 10 6 10H18z" fill="var(--hi)"/>',
-    "world": '<circle cx="32" cy="32" r="22" fill="none" stroke="var(--hi)" stroke-width="3.5"/>'
-             '<ellipse cx="32" cy="32" rx="10" ry="22" fill="none" stroke="var(--hi)" stroke-width="3"/>'
-             '<path d="M10 32h44M14 20h36M14 44h36" stroke="var(--hi)" stroke-width="3"/>',
-    "birthday": '<rect x="12" y="32" width="40" height="22" rx="4" fill="var(--hi)"/>'
-                '<path d="M12 40c6 4 10 4 13 0 3 4 9 4 14 0 3 4 7 4 13 0" fill="none" stroke="#F7F3EA" '
-                'stroke-width="3"/><path d="M32 30V20" stroke="#C9D3DF" stroke-width="4"/>'
-                '<path d="M32 8c4 4 4 8 0 10-4-2-4-6 0-10z" fill="#FFC53D"/>',
-    "arts": '<path d="M26 46V14l24-6v32" fill="none" stroke="var(--hi)" stroke-width="4"/>'
-            '<ellipse cx="20" cy="46" rx="7" ry="5" fill="var(--hi)"/>'
-            '<ellipse cx="44" cy="40" rx="7" ry="5" fill="var(--hi)"/>',
-    "sports": '<circle cx="32" cy="32" r="22" fill="none" stroke="var(--hi)" stroke-width="3.5"/>'
-              '<path d="M14 20c10 4 26 4 36 0M14 44c10-4 26-4 36 0M32 10v44" fill="none" '
-              'stroke="var(--hi)" stroke-width="3"/>',
-    "history": '<path d="M14 12h30a6 6 0 0 1 6 6v34H20a6 6 0 0 1-6-6z" fill="#E8DCC0"/>'
-               '<path d="M20 22h24M20 30h24M20 38h16" stroke="#8A7A5A" stroke-width="3"/>',
-}
-ICONS["wikipedia"] = ('<circle cx="32" cy="32" r="24" fill="#F2F2F2"/><text x="32" y="43" font-size="30" '
-                      'font-family="Liberation Serif, DejaVu Serif, serif" text-anchor="middle" '
-                      'fill="#222">W</text>')
-
 
 def blocked(item):
     """The word that keeps a Wikipedia entry off the screen, or None."""
@@ -177,41 +147,44 @@ def choose(school, wiki, date):
     return sorted(picked, key=lambda i: int(re.sub(r"\D", "", str(i["year"])) or 0))
 
 
+def font_css(folder=FONTS):
+    """@font-face rules for the fonts in folder (left out if a file is missing)."""
+    out = []
+    for family, name, weight in (("Alike", "Alike-Regular.ttf", "400"), ("Inter", "Inter.ttf", "100 900")):
+        path = os.path.join(folder, name)
+        if os.path.exists(path):
+            out.append(f'@font-face {{ font-family: "{family}"; font-weight: {weight}; '
+                       f'src: url("file://{path}") format("truetype"); }}')
+    return "\n".join(out)
+
+
 CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 1920px; height: 1080px; overflow: hidden; }
 body { background: var(--bg); color: var(--text);
-       font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; }
-header { height: 128px; display: flex; align-items: center; padding: 0 56px;
+       font-family: "Inter", "Liberation Sans", "DejaVu Sans", sans-serif; }
+header { height: 120px; display: flex; align-items: center; padding: 0 56px;
          background: var(--header); border-bottom: 4px solid var(--hi); }
-header .logo { height: 88px; max-width: 260px; object-fit: contain; margin-right: 26px; }
-header .title { font-size: 50px; font-weight: 700; }
-header .date { font-size: 34px; margin-left: 28px; padding-left: 28px; opacity: .8;
-               border-left: 2px solid color-mix(in srgb, var(--text) 30%, var(--header)); }
-main { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 28px;
-       padding: 30px 40px 24px; height: 900px; }
-main.n1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
-main.n2 { grid-template-rows: 1fr; }
-main.n3 > .card:first-child { grid-row: 1 / 3; }
-.card { background: var(--card); border-radius: 22px; padding: 34px 40px; overflow: hidden;
-        display: flex; gap: 30px; align-items: flex-start; }
-.pic { flex: none; width: 200px; height: 200px; border-radius: 16px; object-fit: cover; }
-.icon { flex: none; width: 120px; height: 120px; }
-.year { font-size: 64px; font-weight: 700; color: var(--hi); line-height: 1; }
-.ago { font-size: 26px; color: var(--muted); margin: 8px 0 18px; }
-.text { font-size: 36px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 6;
+header .logo { height: 84px; max-width: 260px; object-fit: contain; margin-right: 28px; }
+header .title { font-family: "Alike", Georgia, serif; font-size: 54px; }
+header .date { font-size: 34px; font-weight: 500; margin-left: auto; opacity: .85; }
+main { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 22px 26px;
+       padding: 26px 40px 46px; height: 960px; }
+main.one { grid-template-columns: 1fr; }
+.card { background: var(--card); border-radius: 20px; padding: 22px 30px; overflow: hidden;
+        display: flex; gap: 28px; align-items: center; min-height: 0; }
+.when { flex: none; width: 150px; text-align: center; }
+.year { font-family: "Alike", Georgia, serif; font-size: 54px; color: var(--hi); line-height: 1; }
+.ago { font-size: 20px; font-weight: 500; color: var(--muted); margin-top: 8px; }
+.text { flex: 1; font-size: 29px; line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 4;
         -webkit-box-orient: vertical; overflow: hidden; }
-footer { position: absolute; bottom: 14px; right: 44px; font-size: 20px; color: var(--faint); }
+.pic { flex: none; width: 150px; height: 150px; border-radius: 14px; object-fit: cover; }
+footer { position: absolute; bottom: 12px; right: 44px; font-size: 17px; color: var(--faint); }
 """
 
 
-def render(entries, date, title, logo, colours):
+def render(entries, date, title, logo, colours, fonts=""):
     def card(i):
-        if i.get("picture"):
-            art = f'<img class="pic" src="{i["picture"]}" alt="">'
-        else:
-            kind = "wikipedia" if i["source"] == "wikipedia" else i["kind"]
-            art = (f'<svg class="icon" viewBox="0 0 64 64">{ICONS.get(kind, ICONS["history"])}</svg>')
         year = str(i["year"])
         ago = ""
         if year.lstrip("-").isdigit():
@@ -219,18 +192,20 @@ def render(entries, date, title, logo, colours):
             ago = f"{n} years ago" if n > 1 else ("Last year" if n == 1 else "")
             if int(year) < 0:
                 year = f"{-int(year)} BC"
-        return (f'<div class="card">{art}<div><div class="year">{html.escape(year)}</div>'
-                f'<div class="ago">{ago}</div><div class="text">{html.escape(i["text"])}</div></div></div>')
-    n = len(entries)
+        pic = f'<img class="pic" src="{i["picture"]}" alt="">' if i.get("picture") else ""
+        return (f'<div class="card"><div class="when"><div class="year">{html.escape(year)}</div>'
+                f'<div class="ago">{ago}</div></div><div class="text">{html.escape(i["text"])}</div>'
+                f'{pic}</div>')
     body = "".join(card(i) for i in entries) or (
         '<div class="card"><div class="text">Nothing for today.</div></div>')
     wiki = any(i["source"] == "wikipedia" for i in entries)
-    foot = '<footer>W = from Wikipedia, "On this day" (CC BY-SA)</footer>' if wiki else ""
+    foot = '<footer>Some entries from Wikipedia, "On this day" (CC BY-SA)</footer>' if wiki else ""
     logo_img = f'<img class="logo" src="{logo}" alt="">' if logo else ""
-    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{colours}{CSS}</style></head><body>
+    cls = ' class="one"' if len(entries) <= 3 else ""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{fonts}{colours}{CSS}</style></head><body>
 <header>{logo_img}<div class="title">{html.escape(title or "This day in history")}</div>
-<div class="date">{date.strftime('%B')} {date.day}</div></header>
-<main class="n{min(n, 4)}">{body}</main>{foot}</body></html>
+<div class="date">{date.strftime('%A')}, {date.strftime('%B')} {date.day}</div></header>
+<main{cls}>{body}</main>{foot}</body></html>
 """
 
 
@@ -285,7 +260,7 @@ def main(argv=None):
         if i["source"] == "wikipedia" and not args.wikipedia_file:
             i["picture"] = picture(i["raw"], args.cache)
     colours = dashboard.theme_css(args.theme, {k: getattr(args, k) for k in dashboard.COLOUR_PARTS})
-    page = render(entries, today, args.title, dashboard.logo_data(args.logo), colours)
+    page = render(entries, today, args.title, dashboard.logo_data(args.logo), colours, font_css())
     with open(args.out + ".tmp", "w", encoding="utf-8") as f:
         f.write(page)
     os.chmod(args.out + ".tmp", 0o644)
