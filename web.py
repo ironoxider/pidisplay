@@ -86,6 +86,7 @@ SETTINGS = [
         ("DASHBOARD_BETWEEN_PERIODS", "Only the dashboard between periods", "yesno", ""),
         ("DASHBOARD_NAMES", "Student names", ["initial", "first", "full"], "initial = Maya R., first = Maya, full = Maya Rodriguez"),
         ("DASHBOARD_FETCH_MINUTES", "Read the sheets and calendars every (minutes)", "int", ""),
+        ("DASHBOARD_SCROLL", "Scroll long lists", "yesno", "no = the list stops with \u201c+ 3 more\u201d"),
     ]),
     ("Clock and weather", [
         ("INFO_BAR", "Date, time and weather strip on photos", "yesno", ""),

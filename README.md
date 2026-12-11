@@ -196,6 +196,12 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
 The rest of the time it is shown first and then after every `DASHBOARD_EVERY` photos/videos. With
 `DASHBOARD_SHEETS` empty it still works, as a clock and weather screen.
 
+**Long lists scroll.** When the lessons or the "Today" list don't fit their box, the list scrolls
+slowly upwards (with a pause at the top each time round) instead of stopping at "+ 3 more". Each
+time the dashboard comes round again, it carries on where it left off. Set `DASHBOARD_SCROLL=no`
+to turn this off. (It needs the `python3-pil` package, which the installer adds. While a list
+scrolls, the snow falls behind the boxes.)
+
 ### Logo and seasonal decorations
 
 - **Logo:** on the settings page, under **Logo (for the dashboard)**, choose the picture. It is
@@ -241,6 +247,45 @@ Times work as `9:40 AM`, `9:40` or `13:45` (1:00 to 6:59 with no AM/PM is taken 
 `12/9/2026`, `12/9` or `Dec 9`. Students are shown as "Maya R." (`DASHBOARD_NAMES`), and
 "Okafor, Ada" is turned round. Changes in the sheet show up within `DASHBOARD_FETCH_MINUTES`.
 If the network or Google is down, the last copy is used.
+
+### Departments keep their own sheets
+
+The Pi can read several sheets and puts them together on the screen; nothing is copied from
+one sheet to another. So each department can keep its own sheet, and no one has to edit (or even
+see) anyone else's. A layout that works:
+
+```
+PiDisplay/                    (in your own My Drive)
+  lobbypi/Lobby Display       Bells (+ anything only you manage)    just you
+  departments/Music Lessons   Lessons tab                           + the music teacher, as Editor
+  requests/Display Requests   the request form and its answers      just you
+```
+
+- Share **each sheet on its own**, never the folders: the music teacher sees only Music Lessons.
+- Share every sheet the Pi reads with the service account as **Viewer**, and put all their links
+  in **Dashboard sheets** on the settings page (one per line).
+- A different Pi (e.g. a gym screen) gets its own folder and sheet; department sheets can be
+  shared by several Pis.
+- Don't put the same tab in two sheets (e.g. Lessons in both), or it shows twice.
+
+### Requests from anyone, approved by you
+
+For one-off things ("bake sale in the lobby on Friday"), make a Google Form instead of giving
+people a sheet:
+
+1. In `PiDisplay/requests`, make a Google Form "Display request" with these questions: **Event**
+   (short answer), **Date** (date), **Start time** and **End time** (time), **Location** and
+   **Details** (short answer). Under **Settings**, tick "Collect email addresses" if you want
+   to know who asked.
+2. On the form's **Responses** tab, click **Link to Sheets** to make the answers sheet.
+3. In that sheet, add a column **Approved** at the end, and make it checkboxes
+   (**Insert > Checkbox**, for the whole column).
+4. Share the answers sheet with the service account (Viewer) and add its link to **Dashboard
+   sheets**.
+
+Its tab ("Form Responses 1") is read as Events. **Only rows with Approved ticked are shown**, so
+nothing reaches the screen until you've looked at it. The Timestamp and Email columns are
+ignored. An Approved column works the same way in any tab, e.g. a department's Events.
 
 ### Letting the Pi read the sheet (once)
 
@@ -405,6 +450,7 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_BETWEEN_PERIODS` | `yes` | Only the dashboard during passing time |
 | `DASHBOARD_NAMES` | `initial` | Students as `initial` (Maya R.), `first` (Maya) or `full` |
 | `DASHBOARD_FETCH_MINUTES` | `5` | How often the sheets are read |
+| `DASHBOARD_SCROLL` | `yes` | Lists too long for their box scroll slowly; `no` = they end in "+ 3 more" |
 | `MPV_OPTIONS` | *(empty)* | Extra mpv options, e.g. `"--drm-connector=HDMI-A-2"` for the second HDMI port, `"--video-rotate=90"` for a portrait screen |
 
 `/etc/av-display.conf` can only be read by root, since it may hold the share's password.

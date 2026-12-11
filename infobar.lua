@@ -2,6 +2,9 @@
 -- of the screen, on photos only. Hidden on videos and on web-page slides.
 -- On the dashboard slide it draws a live clock in the dashboard's header instead, and the
 -- seasonal decorations: strings of twinkling lights along the header and falling snow.
+-- Lists too long for their card scroll slowly: dashboard.py cuts a strip for each, and they
+-- are slid through the card's window with mpv's overlay-add (a bitmap overlay, drawn above
+-- everything else, so the snow falls behind the cards while that happens).
 -- The weather text comes from the file weather.py writes; it is hidden when that is over
 -- 3 hours old, so an old forecast never stays on screen.
 --
@@ -15,10 +18,15 @@ local opts = {
     dashboard = "",       -- the dashboard picture: gets the header clock
     decorations = "auto", -- on the dashboard: auto (lights and snow 1 Dec - 6 Jan), both,
                           -- lights, snow or none
-    snowflakes = 60,
-    logo = "",            -- the dashboard's logo: the top string of lights starts after it      -- how many (fewer = less work for a Pi 3)
+    snowflakes = 60,      -- how many (fewer = less work for a Pi 3)
+    logo = "",            -- the dashboard's logo: the top string of lights starts after it
+    strips = "",          -- dashboard.py's strips.json: the lists that scroll
+    screen_file = "",     -- where to write the screen's size, so the dashboard is drawn to fit
+    scroll_speed = 40,    -- pixels a second (at 1080 lines)
+    scroll_pause = 4,     -- seconds at the top of the list each time round
 }
 require("mp.options").read_options(opts, "avdisplay")
+local utils = require("mp.utils")
 
 local IMAGES = { jpg = true, jpeg = true, png = true, gif = true, bmp = true }
 local overlay = mp.create_osd_overlay("ass-events")
@@ -187,6 +195,8 @@ local function new_flake(width, anywhere)
     }
 end
 
+local card_clip = ""   -- "\\iclip(...)": the cards, while lists scroll (snow falls behind them)
+
 local function draw_snow()
     local width = canvas_width()
     local now = mp.get_time()
@@ -205,12 +215,12 @@ local function draw_snow()
         local x = f.x + math.sin(now * f.freq + f.phase) * f.sway
         if f.star then
             out[#out + 1] = string.format(
-                "{\\an5\\pos(%.1f,%.1f)\\frz%.0f\\bord0\\shad0\\fnDejaVu Sans\\fs%.0f\\1c&HFFFFFF&\\1a%s}\226\157\132",
-                x, f.y, (now * 20 + f.phase * 40) % 360, f.size, f.alpha)
+                "{\\an5\\pos(%.1f,%.1f)\\frz%.0f\\bord0\\shad0\\fnDejaVu Sans\\fs%.0f\\1c&HFFFFFF&\\1a%s%s}\226\157\132",
+                x, f.y, (now * 20 + f.phase * 40) % 360, f.size, f.alpha, card_clip)
         else
             out[#out + 1] = string.format(
-                "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\1c&HFFFFFF&\\1a%s\\p1}%s{\\p0}",
-                x - f.size, f.y - f.size, f.alpha, circle(f.size))
+                "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\1c&HFFFFFF&\\1a%s%s\\p1}%s{\\p0}",
+                x - f.size, f.y - f.size, f.alpha, card_clip, circle(f.size))
         end
     end
     snow_overlay.res_x, snow_overlay.res_y = width, 1080
@@ -237,6 +247,124 @@ local function decorations(on)
     end
 end
 
+
+-- ---------------------------------------------------------------- scrolling lists
+
+local strips = nil        -- strips.json, when it belongs to the picture on screen
+local strips_mtime = nil  -- when strips.json was last read
+local shown_mtime = nil   -- the dashboard picture's time stamp when it was loaded
+local scroll_timer = nil
+local scroll_last = nil
+local scroll_state = {}   -- strip file -> seconds scrolled so far (kept across reloads)
+local overlays_on = false
+
+local function placement()
+    -- Where mpv put the picture: its margins, and how much it was scaled.
+    local d = mp.get_property_native("osd-dimensions")
+    if not d or not strips or not d.w or d.w == 0 then return nil end
+    local shown_w = d.w - (d.ml or 0) - (d.mr or 0)
+    return d.ml or 0, d.mt or 0, shown_w / strips.size[1], d
+end
+
+local function scroll_stop()
+    if scroll_timer then scroll_timer:kill(); scroll_timer = nil end
+    if overlays_on then
+        for i = 1, 29 do mp.commandv("overlay-remove", tostring(i)) end
+        overlays_on = false
+    end
+    card_clip = ""
+end
+
+local function scroll_frame()
+    local now = mp.get_time()
+    local dt = scroll_last and math.min(now - scroll_last, 0.25) or 0
+    scroll_last = now
+    local ml, mt, k = placement()
+    if not ml or math.abs(k - 1) > 0.01 then   -- drawn for another screen size: wait for a new one
+        scroll_stop()
+        return
+    end
+    overlays_on = true
+    local scale = strips.scale or 1
+    local speed = (tonumber(opts.scroll_speed) or 40) * scale
+    local pause = tonumber(opts.scroll_pause) or 4
+    for i, st in ipairs(strips.strips) do
+        local t = (scroll_state[st.file] or 0) + dt
+        local cycle = pause + st.loop / speed
+        t = t % cycle
+        scroll_state[st.file] = t
+        local row = math.floor(math.max(0, t - pause) * speed) % st.loop
+        mp.commandv("overlay-add", tostring(i), tostring(math.floor(ml + st.x + 0.5)),
+            tostring(math.floor(mt + st.y + 0.5)), st.file, tostring(row * st.stride), "bgra",
+            tostring(st.w), tostring(st.h), tostring(st.stride))
+        if st.fade_h and st.fade_h > 0 then   -- soft top and bottom edges, over the list
+            local x = tostring(math.floor(ml + st.x + 0.5))
+            mp.commandv("overlay-add", tostring(10 + i), x, tostring(math.floor(mt + st.y + 0.5)),
+                st.fade_top, "0", "bgra", tostring(st.w), tostring(st.fade_h), tostring(st.stride))
+            mp.commandv("overlay-add", tostring(20 + i), x,
+                tostring(math.floor(mt + st.y + st.h - st.fade_h + 0.5)),
+                st.fade_bottom, "0", "bgra", tostring(st.w), tostring(st.fade_h), tostring(st.stride))
+        end
+    end
+end
+
+local function read_strips()
+    if opts.strips == "" then return nil end
+    local f = io.open(opts.strips, "r")
+    if not f then return nil end
+    local data = utils.parse_json(f:read("*a") or "")
+    f:close()
+    if not data or type(data.strips) ~= "table" or type(data.size) ~= "table" then return nil end
+    return data
+end
+
+local function scroll_update()
+    -- (Re)start scrolling if the picture on screen has strips; called when it is loaded and
+    -- every few seconds (the strips may be newer than the picture until mpv reloads it).
+    if showing ~= "clock" then strips = nil; scroll_stop(); return end
+    local info = utils.file_info(opts.strips)
+    local mtime = info and info.mtime or nil
+    if mtime ~= strips_mtime then
+        strips_mtime = mtime
+        strips = mtime and read_strips() or nil
+        local keep = {}   -- forget lists that are gone
+        for _, st in ipairs(strips and strips.strips or {}) do keep[st.file] = scroll_state[st.file] end
+        scroll_state = keep
+    end
+    local ok = strips and shown_mtime and strips.png_mtime == shown_mtime
+    if not ok then scroll_stop(); return end
+    -- Snow falls behind the cards (it couldn't be seen over the scrolling lists anyway).
+    local ml, mt, k, d = placement()
+    local clip = {}
+    if ml and d.h and d.h > 0 then
+        local c = 1080 / d.h   -- screen pixels -> the snow's 1080-line canvas
+        for _, r in ipairs(strips.cards or {}) do
+            local x1, y1 = (ml + r[1] * k) * c, (mt + r[2] * k) * c
+            local x2, y2 = x1 + r[3] * k * c, y1 + r[4] * k * c
+            clip[#clip + 1] = string.format("m %d %d l %d %d %d %d %d %d", x1, y1, x2, y1, x2, y2, x1, y2)
+        end
+    end
+    card_clip = (#clip > 0 and #strips.strips > 0) and ("\\iclip(" .. table.concat(clip, " ") .. ")") or ""
+    if #strips.strips == 0 then scroll_stop(); return end
+    if not scroll_timer then
+        scroll_last = nil
+        scroll_timer = mp.add_periodic_timer(1 / 30, scroll_frame)
+    end
+end
+
+local function report_screen()
+    if opts.screen_file == "" then return end
+    local w, h = mp.get_osd_size()
+    if not w or not h or w == 0 or h == 0 then return end
+    local line = string.format("%d %d\n", w, h)
+    local f = io.open(opts.screen_file, "r")
+    local old = f and f:read("*a")
+    if f then f:close() end
+    if old == line then return end
+    f = io.open(opts.screen_file, "w")
+    if f then f:write(line); f:close() end
+end
+
 mp.register_event("file-loaded", function()
     local path = mp.get_property("path") or ""
     local ext = (path:match("%.([^./]+)$") or ""):lower()
@@ -247,11 +375,21 @@ mp.register_event("file-loaded", function()
     else
         showing = false
     end
+    if showing == "clock" then
+        local info = utils.file_info(path)
+        shown_mtime = info and info.mtime or nil
+    end
     decorations(showing == "clock")
+    scroll_update()
     draw()
 end)
-mp.observe_property("osd-dimensions", "native", function() draw() end)
+mp.observe_property("osd-dimensions", "native", function()
+    report_screen()
+    draw()
+    scroll_update()
+end)
 mp.add_periodic_timer(5, function()   -- keeps the clock and weather current
     draw()
     decorations(showing == "clock")      -- (and starts/stops them on 1 Dec / 7 Jan)
+    scroll_update()
 end)

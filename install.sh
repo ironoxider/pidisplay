@@ -32,6 +32,8 @@ if [ $MPV_MODE = yes ]; then
     # Dashboard: reading Google Sheets.
     apt-get install -y python3-google-auth python3-requests || \
         echo "Could not install the Google modules: the dashboard can't read Google Sheets."
+    # Dashboard: cutting its picture up so long lists can scroll.
+    apt-get install -y python3-pil || echo "Could not install Pillow: long dashboard lists won't scroll."
     if [ "$(uname -m)" = armv6l ]; then
         # Pi 1 / Zero: Chromium doesn't support these, and video is slow on this OS.
         echo "This Pi is too old for web pages, and for smooth video on this OS version:"
@@ -90,6 +92,12 @@ if [ -f /etc/av-display.conf ]; then
         sed -i '/^DASHBOARD_DECORATIONS=/r /tmp/av-col.'$$ /etc/av-display.conf
         rm -f /tmp/av-col.$$
         echo "Added the dashboard colour settings to /etc/av-display.conf"
+    fi
+    if grep -q '^DASHBOARD_FETCH_MINUTES=' /etc/av-display.conf && ! grep -q '^DASHBOARD_SCROLL=' /etc/av-display.conf; then
+        grep '^DASHBOARD_SCROLL=' av-display.conf >/tmp/av-scroll.$$
+        sed -i '/^DASHBOARD_FETCH_MINUTES=/r /tmp/av-scroll.'$$ /etc/av-display.conf
+        rm -f /tmp/av-scroll.$$
+        echo "Added the scrolling-lists setting to /etc/av-display.conf"
     fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf

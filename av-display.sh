@@ -71,6 +71,7 @@ DASHBOARD_EVERY=4
 DASHBOARD_BETWEEN_PERIODS=yes
 DASHBOARD_NAMES=initial
 DASHBOARD_FETCH_MINUTES=5
+DASHBOARD_SCROLL=yes
 [ -f "$CONF" ] && . "$CONF"
 
 TTY=${AV_TTY:-/dev/tty1}
@@ -88,6 +89,8 @@ DASH_DIR=$STATE_DIR/dashboard
 DASH_HTML=$RUN_DIR/dashboard.html
 DASH_PNG=$DASH_DIR/dashboard.png
 DASH_MODE=$RUN_DIR/dashboard-mode
+DASH_STRIPS=$RUN_DIR/strips/strips.json   # long lists that scroll (in RAM): where they are
+SCREEN_FILE=$RUN_DIR/screen-size    # the screen's size in pixels, written by infobar.lua
 PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as root
 declare -A WARNED=()
 NET_MOUNT=/mnt/av-display-share
@@ -188,7 +191,7 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local bar=()
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-logo=$DASHBOARD_LOGO")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-screen_file=$SCREEN_FILE")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -216,10 +219,10 @@ page_snapshot() {   # page_snapshot URLFILE URL -> where its picture is kept
     echo "$PAGES_DIR/$(printf '%s\n%s' "$1" "$2" | md5sum | cut -c1-16).png"
 }
 
-render_page() {   # render_page URL OUT.png [ZOOM] [NAME]   (a picture of the page, by Chromium)
+browser() {   # browser NAME CHROMIUM-ARGS...   run headless Chromium (as PAGE_USER, never root)
     # NAME keeps the dashboard's Chromium apart from the web pages' (they can run at once).
-    local zoom=${3:-$PAGE_ZOOM} name=${4:-page}
-    local browser tmp="$PAGES_DIR/.render-$name.png" w h runas=() sandbox=()
+    local name=$1 browser runas=() sandbox=()
+    shift
     browser=${AV_BROWSER:-$(command -v chromium || command -v chromium-browser)}
     if [ -z "$browser" ]; then
         log "web pages need Chromium; run the installer again (sudo ./install.sh)"
@@ -236,16 +239,21 @@ render_page() {   # render_page URL OUT.png [ZOOM] [NAME]   (a picture of the pa
     elif [ "$(id -u)" -eq 0 ]; then
         sandbox=(--no-sandbox)   # testing only: Chromium won't run as root otherwise
     fi
+    # --virtual-time-budget: let the page finish loading (up to 15 s) first.
+    nice -n 10 timeout 90 "${runas[@]}" "$browser" --headless=new "${sandbox[@]}" \
+        --no-first-run --disable-gpu --hide-scrollbars --mute-audio \
+        --user-data-dir="$PAGES_DIR/.profile-$name" --virtual-time-budget=15000 "$@" 2>/dev/null
+}
+
+render_page() {   # render_page URL OUT.png [ZOOM] [NAME]   (a picture of the page, by Chromium)
+    local zoom=${3:-$PAGE_ZOOM} name=${4:-page}
+    local tmp="$PAGES_DIR/.render-$name.png" w h
     # A smaller window at a larger zoom gives the same 1920x1080 picture with bigger text.
     w=$(awk -v z="$zoom" 'BEGIN { printf "%d", 1920 / z }')
     h=$(awk -v z="$zoom" 'BEGIN { printf "%d", 1080 / z }')
     rm -f "$tmp"
-    # --virtual-time-budget: let the page finish loading (up to 15 s) before the picture.
-    nice -n 10 timeout 90 "${runas[@]}" "$browser" --headless=new "${sandbox[@]}" \
-        --no-first-run --disable-gpu --hide-scrollbars --mute-audio \
-        --user-data-dir="$PAGES_DIR/.profile-$name" --window-size="$w,$h" \
-        --force-device-scale-factor="$zoom" --virtual-time-budget=15000 \
-        --screenshot="$tmp" "$1" >/dev/null 2>&1
+    browser "$name" --window-size="$w,$h" --force-device-scale-factor="$zoom" \
+        --screenshot="$tmp" "$1" >/dev/null
     if [ -s "$tmp" ]; then
         mv -f "$tmp" "$2"   # same name every time: mpv shows the new picture next time round
     else
@@ -253,6 +261,42 @@ render_page() {   # render_page URL OUT.png [ZOOM] [NAME]   (a picture of the pa
         log "could not load the web page $1"
         return 1
     fi
+}
+
+screen_scale() {   # how much bigger than 1920x1080 the screen is (from infobar.lua), e.g. 2 for 4K
+    local w h
+    read -r w h <"$SCREEN_FILE" 2>/dev/null
+    if [[ "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]] && [ "$w" -gt 0 ] && [ "$h" -gt 0 ]; then
+        awk -v w="$w" -v h="$h" 'BEGIN { s = w / 1920; if (h / 1080 < s) s = h / 1080
+                                         if (s < 0.5) s = 0.5; if (s > 2) s = 2; printf "%.3f", s }'
+    else
+        echo 1.000
+    fi
+}
+
+render_dashboard() {   # the dashboard page -> DASH_PNG (+ the strips of lists that scroll)
+    local scale tmp="$PAGES_DIR/.render-dashboard.png" layout="$RUN_DIR/dashboard-layout.json" total
+    if [ "$DASH_SCROLL" != yes ]; then
+        rm -f "$DASH_STRIPS"
+        render_page "file://$DASH_HTML" "$DASH_PNG" 1 dashboard
+        return
+    fi
+    scale=$(screen_scale)
+    # 1: lay the page out, to learn how tall it is with the long lists' strips below it;
+    browser dashboard --window-size=1920,1080 --dump-dom "file://$DASH_HTML" >"$RUN_DIR/dashboard-dom.html"
+    total=$(python3 -I "$LIB/dashboard.py" layout --dom "$RUN_DIR/dashboard-dom.html" --out "$layout") || total=1080
+    # 2: a picture of all of it, at the screen's own resolution (sharp on a 4K screen too);
+    rm -f "$tmp"
+    browser dashboard --window-size="1920,$total" --force-device-scale-factor="$scale" \
+        --screenshot="$tmp" "file://$DASH_HTML" >/dev/null
+    # 3: cut into the screen picture and the strips.
+    if [ -s "$tmp" ] && python3 -I "$LIB/dashboard.py" cut --shot "$tmp" --layout "$layout" \
+            --scale "$scale" --out "$DASH_PNG" --manifest "$DASH_STRIPS"; then
+        DASH_SCALE=$scale
+    else
+        log "could not make the dashboard picture"
+    fi
+    rm -f "$tmp"
 }
 
 refresh_pages() {   # refresh_pages FILES...   re-take old or missing page pictures
@@ -299,6 +343,9 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
                --highlight "$DASHBOARD_HIGHLIGHT"
                --between-periods "$DASHBOARD_BETWEEN_PERIODS")
+    # Long lists scroll (needs Pillow, to cut the picture up); otherwise they end in "+ N more".
+    DASH_SCROLL=no
+    [ "$DASHBOARD_SCROLL" = yes ] && python3 -I -c 'import PIL' 2>/dev/null && DASH_SCROLL=yes
     for src in $DASHBOARD_SHEETS; do DASH_ARGS+=(--source "$src"); done
     for src in $DASHBOARD_CALENDARS; do DASH_ARGS+=(--source "calendar:$src"); done
     [ -n "$AV_NOW" ] && DASH_ARGS+=(--now "$AV_NOW")   # testing: pretend it is this time
@@ -309,11 +356,14 @@ dashboard_loop() {
     # change), and take a new picture of it only when it changed.
     local out
     dashboard_args
-    mkdir -p "$DASH_DIR"
+    mkdir -p "$DASH_DIR" "${DASH_STRIPS%/*}"
     while true; do
-        out=$(python3 -I "$LIB/dashboard.py" build "${DASH_ARGS[@]}" --out "$DASH_HTML" --mode-file "$DASH_MODE")
-        if [ "$out" = changed ] || [ ! -s "$DASH_PNG" ]; then
-            render_page "file://$DASH_HTML" "$DASH_PNG" 1 dashboard
+        out=$(python3 -I "$LIB/dashboard.py" build "${DASH_ARGS[@]}" --scroll "$DASH_SCROLL" \
+              --out "$DASH_HTML" --mode-file "$DASH_MODE")
+        # Again when the page changed, or the screen turned out to be a different size.
+        if [ "$out" = changed ] || [ ! -s "$DASH_PNG" ] ||
+           { [ "$DASH_SCROLL" = yes ] && [ "$(screen_scale)" != "$DASH_SCALE" ]; }; then
+            render_dashboard
         fi
         sleep 20
     done

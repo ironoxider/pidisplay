@@ -48,7 +48,7 @@ KINDS = [
     ("lessons", ("lesson", "music")),
     ("clubs", ("club", "activit")),
     ("sports", ("sport", "athlet", "game")),
-    ("events", ("event", "assembl", "happening", "calendar")),
+    ("events", ("event", "assembl", "happening", "calendar", "request", "form response")),
 ]
 
 # Column headings -> field (exact match first, then "contains").
@@ -61,7 +61,12 @@ COLUMNS = [
     ("detail", ("instrument", "opponent", "vs", "details", "detail", "notes", "description")),
     ("who", ("teacher", "advisor", "coach", "instructor", "leader")),
     ("place", ("room", "location", "where", "place", "venue", "home/away")),
+    ("approved", ("approved", "approve", "ok to show", "on screen")),
 ]
+# Columns a Google Form adds that are never shown (and must not be taken for a "time").
+IGNORED_COLUMNS = ("timestamp", "email address", "email", "username")
+# An Approved column: only rows ticked / marked like this are shown.
+APPROVED = ("true", "yes", "y", "x", "\u2713", "\u2714", "approved", "ok", "1")
 
 WEEKDAYS = {
     "mon": 0, "monday": 0, "m": 0,
@@ -295,6 +300,7 @@ def norm(s):
 
 def map_columns(header):
     heads = [norm(h).lower() for h in header]
+    heads = ["" if h in IGNORED_COLUMNS else h for h in heads]
     found = {}
     for field, names in COLUMNS:
         for i, h in enumerate(heads):
@@ -406,6 +412,8 @@ def read_rows(cache):
                 row = {f: get(f) for f, _ in COLUMNS}
                 if not any(row.values()):
                     continue
+                if "approved" in cols and row["approved"].lower() not in APPROVED:
+                    continue   # waiting for someone to approve it
                 start, end = parse_time_range(row["start"])
                 if end is None and row["end"]:
                     end = parse_time(row["end"])
@@ -733,7 +741,9 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
 .now .next { width: 100%; font-size: 32px; color: var(--hi); margin-top: 6px; }
 .now.passing { background: #1F3B2C; }
 .now.passing .status { color: #8EF0B0; }
-.focus, .tl { min-height: 0; }
+.focus, .tl { min-height: 0; display: flex; flex-direction: column; }
+.scroll { flex: 1; min-height: 0; overflow: hidden; }
+.strip { position: absolute; background: var(--card); padding-bottom: 70px; }
 h2 { font-size: 30px; text-transform: uppercase; letter-spacing: 2px; color: var(--hi);
      margin-bottom: 18px; }
 .section + .section { margin-top: 26px; }
@@ -779,9 +789,108 @@ def e(s):
     return html.escape(str(s or ""))
 
 
-def render_focus(sections, limit_rows):
+# Lists too long for their card scroll on the screen (mpv mode). The page lays a full copy of
+# each such list below the 1080-pixel screen, and records where everything is; the picture
+# of the whole page is then cut into the screen and the strips (see "layout" and "cut").
+SCROLL_JS = """<script>
+window.addEventListener("load", function () {
+  var y = 1080, out = {cards: [], strips: []};
+  document.querySelectorAll(".card").forEach(function (c) {
+    var r = c.getBoundingClientRect();
+    out.cards.push([r.left, r.top, r.width, r.height]);
+  });
+  document.querySelectorAll(".scroll").forEach(function (v) {
+    var r = v.getBoundingClientRect(), inner = v.firstElementChild;
+    if (inner.getBoundingClientRect().height <= r.height + 1) return;
+    var copy = inner.cloneNode(true);
+    copy.className += " strip";
+    copy.style.left = r.left + "px"; copy.style.top = y + "px"; copy.style.width = r.width + "px";
+    document.body.appendChild(copy);
+    var h = Math.ceil(copy.getBoundingClientRect().height);
+    out.strips.push({x: r.left, y: r.top, w: r.width, h: r.height, top: y, height: h});
+    y += h + 10;
+  });
+  out.total = y;
+  document.documentElement.style.height = document.body.style.height = y + "px";
+  var d = document.createElement("div");
+  d.id = "layout"; d.hidden = true; d.textContent = JSON.stringify(out);
+  document.body.appendChild(d);
+});
+</script>"""
+
+
+def cmd_layout(dom_file, out):
+    """The page's layout from Chromium's --dump-dom: saved to OUT; prints the page height."""
+    with open(dom_file, encoding="utf-8", errors="replace") as f:
+        m = re.search(r'<div id="layout" hidden="">(.*?)</div>', f.read(), re.S)
+    layout = json.loads(html.unescape(m.group(1))) if m else {"total": 1080, "cards": [], "strips": []}
+    with open(out, "w") as f:
+        json.dump(layout, f)
+    print(int(layout["total"]))
+
+
+def cmd_cut(shot, layout_file, scale, out_png, manifest):
+    """Cut the picture of the whole page into the screen (OUT_PNG) and one raw BGRA strip per
+    scrolling list, each followed by a second copy so the list can loop without a jump."""
+    from PIL import Image
+    with open(layout_file) as f:
+        layout = json.load(f)
+    img = Image.open(shot).convert("RGBA")
+    W, H = round(1920 * scale), round(1080 * scale)
+    tmp = out_png + ".tmp.png"
+    img.crop((0, 0, W, H)).convert("RGB").save(tmp)
+    os.replace(tmp, out_png)
+    folder = os.path.dirname(os.path.abspath(manifest))
+    version = int(time.time() * 1000)
+    px = lambda v: int(round(v * scale))
+    strips = []
+    for i, st in enumerate(layout.get("strips", [])):
+        x, w, top, height = px(st["x"]), px(st["w"]), px(st["top"]), px(st["height"])
+        piece = img.crop((x, top, x + w, min(top + height, img.height))).tobytes("raw", "BGRA")
+        name = os.path.join(folder, f"strip-{version}-{i}.raw")
+        with open(name, "wb") as f:
+            f.write(piece + piece)
+        os.chmod(name, 0o644)
+        # Soft edges: the card's colour fading out over the top and bottom of the window.
+        r, g, b, _ = img.getpixel((max(x - 8, 0), px(st["y"])))
+        band = px(36)
+        fades = {}
+        for edge in ("top", "bottom"):
+            rows = []
+            for i_row in range(band):
+                a = 1 - (i_row + 0.5) / band if edge == "top" else (i_row + 0.5) / band
+                a = a * a   # fades quickly near the list
+                rows.append(bytes((round(b * a), round(g * a), round(r * a), round(255 * a))) * w)
+            fades[edge] = os.path.join(folder, f"strip-{version}-{i}-{edge}.raw")
+            with open(fades[edge], "wb") as f:
+                f.write(b"".join(rows))
+            os.chmod(fades[edge], 0o644)
+        strips.append({"file": name, "x": x, "y": px(st["y"]), "w": w, "h": px(st["h"]),
+                       "loop": len(piece) // (w * 4), "stride": w * 4,
+                       "fade_top": fades["top"], "fade_bottom": fades["bottom"], "fade_h": band})
+    info = {"version": version, "png_mtime": int(os.stat(out_png).st_mtime), "size": [W, H],
+            "scale": scale, "cards": [[px(v) for v in c] for c in layout.get("cards", [])],
+            "strips": strips}
+    with open(manifest + ".tmp", "w") as f:
+        json.dump(info, f)
+    os.chmod(manifest + ".tmp", 0o644)
+    os.replace(manifest + ".tmp", manifest)
+    keep = {s[k] for s in strips for k in ("file", "fade_top", "fade_bottom")}
+    for old in os.listdir(folder):   # strips of older pictures, after a minute
+        path = os.path.join(folder, old)
+        if old.startswith("strip-") and path not in keep and time.time() - os.stat(path).st_mtime > 60:
+            os.remove(path)
+
+
+def render_focus(sections, limit_rows, scroll=False):
     if not sections:
         return '<div class="empty">Nothing scheduled.</div>'
+    if scroll:   # all of it: the screen scrolls through a list that doesn't fit
+        return '<div class="scroll"><div class="inner">%s</div></div>' % "".join(
+            f'<div class="section"><h2>{e(sec["heading"])}</h2><div class="grid">'
+            + "".join(f'<div class="item"><div class="t">{e(i["title"])}</div>'
+                      f'<div class="s">{e(i["sub"]) or "&nbsp;"}</div></div>' for i in sec["items"])
+            + '</div></div>' for sec in sections)
     out, rows_left = [], limit_rows
     for sec in sections:
         if rows_left <= 1:
@@ -825,7 +934,9 @@ def render_weather(w):
             f'<div class="hours">{hours}</div><div class="days">{days}</div></div>')
 
 
-def render_timeline(title, items, limit):
+def render_timeline(title, items, limit, scroll=False):
+    if scroll:
+        limit = len(items)
     if not items:
         body = '<div class="empty">Nothing else scheduled.</div>'
     else:
@@ -836,6 +947,8 @@ def render_timeline(title, items, limit):
             for i in items[:limit])
         if len(items) > limit:
             body += f'<div class="more">+ {len(items) - limit} more</div>'
+        if scroll:
+            body = f'<div class="scroll"><div class="inner">{body}</div></div>'
     return f'<div class="card tl"><h2>{e(title)}</h2>{body}</div>'
 
 
@@ -862,7 +975,7 @@ def logo_data(path):
     return "data:%s;base64,%s" % (kind, base64.b64encode(data).decode())
 
 
-def render(view, weather, title, now, logo="", colours=""):
+def render(view, weather, title, now, logo="", colours="", scroll=False):
     date = f"{now.strftime('%A, %B')} {now.day}"
     now_cls = "card now passing" if view["status"] == "Passing time" else "card now"
     nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
@@ -870,10 +983,10 @@ def render(view, weather, title, now, logo="", colours=""):
 <header>{f'<img class="logo" src="{logo}" alt="">' if logo else ""}<div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
 <main>
  <div class="{now_cls}"><div class="status">{e(view["status"])}</div><div class="sub">{e(view["status_sub"])}</div>{nxt}</div>
- <div class="card focus">{render_focus(view["focus"], 9)}</div>
- {render_timeline(view["timeline_title"], view["timeline"], 5)}
+ <div class="card focus">{render_focus(view["focus"], 9, scroll)}</div>
+ {render_timeline(view["timeline_title"], view["timeline"], 5, scroll)}
  {render_weather(weather)}
-</main></body></html>
+</main>{SCROLL_JS if scroll else ""}</body></html>
 """
 
 
@@ -902,9 +1015,23 @@ def main(argv=None):
     common_args(b)
     b.add_argument("--out", required=True, help="the dashboard page (.html)")
     b.add_argument("--mode-file", required=True)
+    b.add_argument("--scroll", default="no", choices=["yes", "no"], help="long lists scroll (mpv)")
     c = sub.add_parser("check")
     common_args(c)
+    lay = sub.add_parser("layout", help="(used by av-display) read the page layout")
+    lay.add_argument("--dom", required=True)
+    lay.add_argument("--out", required=True)
+    cut = sub.add_parser("cut", help="(used by av-display) cut the page picture into screen + strips")
+    cut.add_argument("--shot", required=True)
+    cut.add_argument("--layout", required=True)
+    cut.add_argument("--scale", type=float, default=1.0)
+    cut.add_argument("--out", required=True)
+    cut.add_argument("--manifest", required=True)
     args = p.parse_args(argv)
+    if args.cmd == "layout":
+        return cmd_layout(args.dom, args.out)
+    if args.cmd == "cut":
+        return cmd_cut(args.shot, args.layout, args.scale, args.out, args.manifest)
 
     now = dt.datetime.strptime(args.now, "%Y-%m-%d %H:%M") if args.now else dt.datetime.now()
     log = lambda msg: print(msg, file=sys.stderr)
@@ -927,7 +1054,8 @@ def main(argv=None):
         return 0 if not missing else 1
 
     colours = theme_css(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS})
-    page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo), colours)
+    page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo), colours,
+                  args.scroll == "yes")
     try:
         with open(args.out, encoding="utf-8") as f:
             changed = f.read() != page
