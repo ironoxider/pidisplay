@@ -188,7 +188,7 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local bar=()
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-logo=$DASHBOARD_LOGO")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and

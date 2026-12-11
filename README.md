@@ -459,4 +459,6 @@ mogrify -resize 1920x1080\> *.jpg
 - `dashboard-template.xlsx`: a starter schedule to upload to Google Sheets
 - `dashboard-sample/`: the same examples as `.csv` files
 - `web.py`, `av-display-web.service`: the settings page (port 80)
+- `logo.png`: the school's logo, put on the dashboard by the installer (a logo uploaded on the
+  settings page replaces it)
 - `install.sh`: installs all of the above and the Pi settings

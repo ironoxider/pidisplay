@@ -49,6 +49,8 @@ echo "== Installing AV Display"
 install -m 755 av-display.sh /usr/local/bin/av-display
 install -d /usr/local/lib/av-display /var/lib/av-display
 install -m 644 infobar.lua weather.py dashboard.py web.py /usr/local/lib/av-display/
+# The school's logo for the dashboard, unless one was already uploaded on the settings page.
+[ -f /var/lib/av-display/logo.png ] || install -m 644 logo.png /var/lib/av-display/logo.png
 if [ -f /etc/av-display.conf ]; then
     echo "Keeping your existing /etc/av-display.conf"
     if ! grep -q '^NETWORK_SHARE=' /etc/av-display.conf; then

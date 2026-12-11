@@ -15,7 +15,8 @@ local opts = {
     dashboard = "",       -- the dashboard picture: gets the header clock
     decorations = "auto", -- on the dashboard: auto (lights and snow 1 Dec - 6 Jan), both,
                           -- lights, snow or none
-    snowflakes = 60,      -- how many (fewer = less work for a Pi 3)
+    snowflakes = 60,
+    logo = "",            -- the dashboard's logo: the top string of lights starts after it      -- how many (fewer = less work for a Pi 3)
 }
 require("mp.options").read_options(opts, "avdisplay")
 
@@ -132,8 +133,10 @@ local function draw_lights()
     local out = {}
     local n = 0
     -- Two strings: along the top of the header, and along its bottom edge (y = 128).
+    local f = opts.logo ~= "" and io.open(opts.logo, "r")
+    if f then f:close() end
     for _, y in ipairs({ 2, 128 }) do
-        local x = 0
+        local x = (y == 2 and f) and 190 or 0   -- leave the logo clear
         while x < width do
             local x1 = math.min(x + SPAN, width + SPAN)
             local c1x, c2x, cy = x + SPAN * 0.3, x + SPAN * 0.7, y + SAG * 4 / 3
