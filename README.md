@@ -223,13 +223,23 @@ scrolls, the snow falls behind the boxes.)
   |---|---|---|---|
   | `winter` | multicoloured | falling snow | 1 December - 6 January |
   | `valentine` | red, pink and white | drifting hearts | 7 - 14 February |
+  | `science` | cyan, lime and magenta | rising bubbles and a few atoms | the day of the Science Fair |
   | `stpatrick` | green, gold and white | drifting shamrocks | 10 - 17 March |
+  | `piday` | crust, cream, cherry and blueberry | pies, slices and the symbol π | 14 March (Pi Day) |
   | `spring` | a garland of flowers | a few monarch butterflies | 20 March - 15 June |
   | `fireworks` | red, white and blue | a few small fireworks (one or two at a time) | 1 - 4 July, and the last school day before a break |
-  | `autumn` | orange, gold and red | tumbling leaves | 22 September - 30 November |
+  | `history` | red, white and blue bunting | stars and quill pens (a constitution theme) | 17 September (Constitution Day) and History Day |
+  | `autumn` | orange, gold and red | tumbling maple leaves | 22 September - 30 November |
   | `none` | | | the rest of the year |
 
-  `auto` (the default) changes them by itself. On the **last school day before a break**
+  `auto` (the default) changes them by itself. **Events bring their own theme** for the day:
+  an event in the sheet or calendar whose title has "History Day" or "Constitution Day" in it
+  brings `history`, "Science Fair" brings `science`, "Pi Day" brings `piday`. Add your own on the
+  settings page (**Themes for events**, `DASHBOARD_EVENT_THEMES`), e.g. `field day=fireworks`.
+  **Each theme has its own colours** too: the header and highlight change to match (navy and
+  gold for History Day, green and gold for St. Patrick's...). Winter keeps the school's colours.
+  Turn this off with **Theme colours** (`DASHBOARD_HOLIDAY_COLOURS=no`); any of the five colour
+  settings you have set still wins over a theme's colours. On the **last school day before a break**
   (February break, spring break, winter break, summer) it shows fireworks, keeping the season's
   lights. A break is when the next school day is 5 or more days away, going by the "No school"
   days in the sheet or calendar (so a normal or long weekend doesn't count). Turn that off with
@@ -464,9 +474,11 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD` | `yes` | The "Today" dashboard slide (Pi 3 B+, 4, 5) |
 | `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
 | `DASHBOARD_LOGO` | `/var/lib/av-display/logo.png` | The logo (uploaded on the settings page) |
-| `DASHBOARD_DECORATIONS` | `auto` | `auto` (by the date), `winter`, `valentine`, `stpatrick`, `spring`, `fireworks`, `autumn`, `none`, `lights`, `snow` |
+| `DASHBOARD_DECORATIONS` | `auto` | `auto` (by the date and events), `winter`, `valentine`, `science`, `stpatrick`, `piday`, `spring`, `fireworks`, `history`, `autumn`, `none`, `lights`, `snow` |
 | `DASHBOARD_BREAK_FIREWORKS` | `yes` | With `auto`: fireworks on the last school day before a break |
 | `DASHBOARD_SEASONS` | `yes` | With `auto`: spring and autumn decorations too (`no` = only the holidays) |
+| `DASHBOARD_EVENT_THEMES` | `history day=history, ...` | With `auto`: events that bring a theme for their day |
+| `DASHBOARD_HOLIDAY_COLOURS` | `yes` | The theme also changes the header and highlight colours |
 | `DASHBOARD_THEME` | `hudson` | Colours: `hudson` (red, gold, black) or `navy` (blue) |
 | `DASHBOARD_BACKGROUND`, `_HEADER`, `_CARDS`, `_TEXT`, `_HIGHLIGHT` | *(empty)* | A colour like `#9E1B2C` for that part instead of the theme's |
 | `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |

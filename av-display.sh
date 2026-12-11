@@ -60,6 +60,8 @@ DASHBOARD_LOGO=/var/lib/av-display/logo.png   # uploaded on the settings page
 DASHBOARD_DECORATIONS=auto
 DASHBOARD_BREAK_FIREWORKS=yes
 DASHBOARD_SEASONS=yes
+DASHBOARD_HOLIDAY_COLOURS=yes
+DASHBOARD_EVENT_THEMES="history day=history, constitution day=history, science fair=science, pi day=piday"
 DASHBOARD_THEME=hudson
 DASHBOARD_BACKGROUND=
 DASHBOARD_HEADER=
@@ -349,6 +351,9 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
                --highlight "$DASHBOARD_HIGHLIGHT"
                --between-periods "$DASHBOARD_BETWEEN_PERIODS"
+               --decorations "$DASHBOARD_DECORATIONS" --break-fireworks "$DASHBOARD_BREAK_FIREWORKS"
+               --seasons "$DASHBOARD_SEASONS" --holiday-colours "$DASHBOARD_HOLIDAY_COLOURS"
+               --event-themes "$DASHBOARD_EVENT_THEMES"
                --upcoming-days "${DASHBOARD_UPCOMING_DAYS:-7}" --thumbs "$RUN_DIR/slide-thumbs")
     [ "$DASHBOARD_EMPTY_SLIDE" = yes ] && DASH_ARGS+=(--slides "$DASH_SLIDES")
     # Long lists scroll (needs Pillow, to cut the picture up); otherwise they end in "+ N more".

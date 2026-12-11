@@ -106,6 +106,12 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-se.$$
         echo "Added the spring and fall decorations setting to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD_SEASONS=' /etc/av-display.conf && ! grep -q '^DASHBOARD_HOLIDAY_COLOURS=' /etc/av-display.conf; then
+        grep -E '^(# auto: an event today|DASHBOARD_EVENT_THEMES=|DASHBOARD_HOLIDAY_COLOURS=)' av-display.conf >/tmp/av-hc.$$
+        sed -i '/^DASHBOARD_SEASONS=/r /tmp/av-hc.'$$ /etc/av-display.conf
+        rm -f /tmp/av-hc.$$
+        echo "Added the event themes and theme colours settings to /etc/av-display.conf"
+    fi
     if grep -q '^DASHBOARD_FETCH_MINUTES=' /etc/av-display.conf && ! grep -q '^DASHBOARD_SCROLL=' /etc/av-display.conf; then
         grep '^DASHBOARD_SCROLL=' av-display.conf >/tmp/av-scroll.$$
         sed -i '/^DASHBOARD_FETCH_MINUTES=/r /tmp/av-scroll.'$$ /etc/av-display.conf

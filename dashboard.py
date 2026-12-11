@@ -501,6 +501,78 @@ def occasion(rows, now):
     return "break"
 
 
+# ---------------------------------------------------------------- decorations
+# The dashboard's decoration theme (drawn live by infobar.lua) and its colours.
+DECORATIONS = ["winter", "valentine", "science", "stpatrick", "piday", "spring", "fireworks",
+               "history", "autumn"]
+EVENT_THEMES = "history day=history, constitution day=history, science fair=science, pi day=piday"
+
+
+def season(day, seasons=True):
+    """The decoration theme for a date (auto), or None."""
+    m, d = day.month, day.day
+    if m == 12 or (m == 1 and d <= 6):
+        return "winter"
+    if m == 2 and 7 <= d <= 14:
+        return "valentine"
+    if m == 3 and d == 14:
+        return "piday"
+    if m == 3 and 10 <= d <= 17:
+        return "stpatrick"
+    if m == 7 and d <= 4:
+        return "fireworks"
+    if m == 9 and d == 17:   # Constitution Day
+        return "history"
+    if seasons and ((m == 3 and d >= 20) or m in (4, 5) or (m == 6 and d <= 15)):
+        return "spring"
+    if seasons and ((m == 9 and d >= 22) or m in (10, 11)):
+        return "autumn"
+    return None
+
+
+def parse_event_themes(text):
+    """"history day=history, science fair=science" -> [("history day", "history"), ...]"""
+    out = []
+    for part in re.split(r"[,;\n]", text or ""):
+        if "=" in part:
+            words, theme = (x.strip().lower() for x in part.split("=", 1))
+            if words and theme in DECORATIONS + ["none"]:
+                out.append((words, theme))
+    return out
+
+
+def decoration(rows, now, setting="auto", break_fireworks=True, seasons=True, event_themes=EVENT_THEMES):
+    """-> (theme, colours): what infobar.lua draws, and whose lights and page colours to use.
+    auto: an event today named in event_themes ("History Day"), then the last school day
+    before a break (fireworks, with the season's lights), then the date."""
+    if setting not in ("auto", ""):
+        theme = {"both": "winter"}.get(setting, setting)
+        return (theme, theme) if theme in DECORATIONS + ["lights", "snow"] else (None, None)
+    today = now.date()
+    titles = [r["name"].lower() for r in rows["events"] + rows["sports"] if day_matches(r["day"], today)]
+    for words, theme in parse_event_themes(event_themes):
+        if any(words in t for t in titles):
+            return (theme, theme) if theme != "none" else (None, None)
+    here = season(today, seasons)
+    if break_fireworks and occasion(rows, now) == "break":
+        return "fireworks", here or "fireworks"
+    return here, here
+
+
+# Header and highlight colours for each theme (with DASHBOARD_HOLIDAY_COLOURS=yes). The five
+# colour settings still win over these.
+HOLIDAY_COLOURS = {
+    "valentine": {"header": "#A3264F", "highlight": "#FF9EC7"},
+    "science": {"header": "#0F4C5C", "highlight": "#6EF0C2"},
+    "stpatrick": {"header": "#1C6B3A", "highlight": "#F2C94C"},
+    "piday": {"header": "#7A3E16", "highlight": "#F6C36A"},
+    "spring": {"header": "#3B7A4B", "highlight": "#FFB3CC"},
+    "fireworks": {"header": "#1C3566", "highlight": "#FF6B6B"},
+    "history": {"header": "#1F2F55", "highlight": "#E2C27D"},
+    "autumn": {"header": "#8A3A12", "highlight": "#F5A83B"},
+}
+
+
 def period_of(row, bells):
     """The bell period a lesson/club belongs to: its Period column, or the period its time falls in."""
     if row["period"]:
@@ -747,9 +819,10 @@ THEMES = {
 COLOUR_PARTS = ["background", "header", "cards", "text", "highlight"]
 
 
-def theme_css(theme, overrides):
-    """:root colour variables from a theme, with any #RRGGBB overrides on top."""
+def theme_css(theme, overrides, holiday=None):
+    """:root colour variables from a theme, then a holiday's colours, then any #RRGGBB overrides."""
     colours = dict(THEMES.get(theme, THEMES["hudson"]))
+    colours.update(HOLIDAY_COLOURS.get(holiday, {}))
     for part, value in overrides.items():
         if value and re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
             colours[part] = value
@@ -1111,6 +1184,13 @@ def common_args(p):
         p.add_argument("--" + part, default="", help="#RRGGBB instead of the theme's " + part)
     p.add_argument("--names", default="initial", choices=["initial", "first", "full"])
     p.add_argument("--between-periods", default="yes", choices=["yes", "no"])
+    p.add_argument("--decorations", default="auto", help="auto or a theme: " + ", ".join(DECORATIONS))
+    p.add_argument("--break-fireworks", default="yes", choices=["yes", "no"])
+    p.add_argument("--seasons", default="yes", choices=["yes", "no"], help="auto: spring and autumn too")
+    p.add_argument("--event-themes", default=EVENT_THEMES,
+                   help="events that bring a theme for their day: \"words in the title=theme, ...\"")
+    p.add_argument("--holiday-colours", default="yes", choices=["yes", "no"],
+                   help="the decoration theme changes the header and highlight colours")
     p.add_argument("--upcoming-days", type=int, default=7,
                    help="the calendar box also lists this many days ahead (0 = today only)")
     p.add_argument("--slides", default="", help="file listing the slideshow's photos: one fills "
@@ -1126,7 +1206,8 @@ def main(argv=None):
     common_args(b)
     b.add_argument("--out", required=True, help="the dashboard page (.html)")
     b.add_argument("--mode-file", required=True)
-    b.add_argument("--occasion-file", default="", help="gets \"break\" on the last day before a break")
+    b.add_argument("--occasion-file", default="",
+                   help="gets the decoration theme and its lights (for infobar.lua), or \"none\"")
     b.add_argument("--scroll", default="no", choices=["yes", "no"], help="long lists scroll (mpv)")
     c = sub.add_parser("check")
     common_args(c)
@@ -1151,6 +1232,8 @@ def main(argv=None):
                           force=(args.cmd == "check"), log=log)
     rows = read_rows(cache)
     view = plan(rows, now, args.names, args.between_periods == "yes", args.upcoming_days)
+    deco = decoration(rows, now, args.decorations, args.break_fireworks == "yes", args.seasons == "yes",
+                      args.event_themes)
 
     if args.cmd == "check":
         for src, v in cache.get("sources", {}).items():
@@ -1159,15 +1242,16 @@ def main(argv=None):
         missing = [s for s in args.source if s not in cache.get("sources", {})]
         for s in missing:
             print(f"{s}: could not be read (see the message above)")
-        print(f"\nAt {now:%A %H:%M}: {view['status']} – {view['status_sub']}"
-              + ("  (last day before a break: fireworks)" if occasion(rows, now) else ""))
+        print(f"\nAt {now:%A %H:%M}: {view['status']} – {view['status_sub']}")
+        print(f"  Decorations: {deco[0] or 'none'}" + (f" (with {deco[1]} lights)" if deco[1] != deco[0] else ""))
         for sec in view["focus"]:
             print(f"  {sec['heading']}: " + ", ".join(i["title"] for i in sec["items"]))
         print(f"  {view['timeline_title']}: " + ", ".join(
             f"[{i['head']}]" if "head" in i else f"{i['when']} {i['title']}" for i in view["timeline"]))
         return 0 if not missing else 1
 
-    colours = theme_css(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS})
+    colours = theme_css(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS},
+                        deco[1] if args.holiday_colours == "yes" else None)
     page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo), colours,
                   args.scroll == "yes",
                   slide_data(pick_slide(args.slides, now), args.thumbs) if not view["focus"] else "")
@@ -1185,7 +1269,7 @@ def main(argv=None):
         print("changed")
     if args.occasion_file:
         with open(args.occasion_file + ".tmp", "w") as f:
-            f.write(occasion(rows, now) + "\n")
+            f.write((f"{deco[0]} {deco[1]}" if deco[0] else "none") + "\n")
         os.chmod(args.occasion_file + ".tmp", 0o644)
         os.replace(args.occasion_file + ".tmp", args.occasion_file)
     mode = "exclusive" if view["exclusive"] else "rotate"

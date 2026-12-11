@@ -103,6 +103,11 @@ end
 --   stpatrick  green/gold lights + drifting shamrocks (auto: 10 - 17 Mar)
 --   spring     a garland of flowers + a few monarch butterflies (auto: 20 Mar - 15 Jun)
 --   autumn     orange/gold/red lights + tumbling leaves (auto: 22 Sep - 30 Nov)
+--   piday      crust-coloured lights + pies, slices and the symbol pi (auto: 14 Mar)
+--   history    red/white/blue bunting + drifting stars and quill pens (auto: 17 Sep,
+--              Constitution Day, and History Day from the schedule)
+--   science    lab-coloured lights + rising bubbles and a few atoms (the Science Fair)
+--   (with auto, dashboard.py picks the theme and writes it to occasion_file)
 --   lights, snow: the winter lights or the snow on their own (lighter on a Pi 3)
 
 local lights_overlay = mp.create_osd_overlay("ass-events")
@@ -124,14 +129,18 @@ local PARTS = {
     stpatrick = { lights = "stpatrick", fall = "shamrocks" },
     spring = { lights = "spring", fall = "butterflies" },
     autumn = { lights = "autumn", fall = "leaves" },
+    piday = { lights = "piday", fall = "pies" },
+    history = { lights = "history", fall = "stars" },
+    science = { lights = "science", fall = "bubbles" },
 }
 
-local function occasion()   -- what dashboard.py found in the schedule ("break" or "")
+local function theme_file()   -- what dashboard.py chose: "THEME LIGHTS", "none", or nil
     local f = opts.occasion_file ~= "" and io.open(opts.occasion_file, "r")
-    if not f then return "" end
-    local s = f:read("*l") or ""
+    if not f then return nil end
+    local line = f:read("*l") or ""
     f:close()
-    return s
+    local theme, lights = line:match("^(%S+)%s*(%S*)")
+    return theme, lights
 end
 
 local function theme_now()   -- -> theme name, light colours (nil = no decorations)
@@ -141,19 +150,25 @@ local function theme_now()   -- -> theme name, light colours (nil = no decoratio
         local p = PARTS[d]
         return p and d or nil, p and p.lights
     end
+    -- dashboard.py decides (it knows the schedule: History Day, the last day before a break)
+    local theme, lights = theme_file()
+    if theme == "none" then return nil end
+    if theme and PARTS[theme] then
+        return theme, (lights ~= "" and lights) or PARTS[theme].lights
+    end
+    -- no word from it yet: by the date alone
     local month, day = tonumber(os.date("%m")), tonumber(os.date("%d"))
     local season = nil
     if month == 12 or (month == 1 and day <= 6) then season = "winter"
     elseif month == 2 and day >= 7 and day <= 14 then season = "valentine"
+    elseif month == 3 and day == 14 then season = "piday"
     elseif month == 3 and day >= 10 and day <= 17 then season = "stpatrick"
     elseif (month == 3 and day >= 20) or month == 4 or month == 5 or (month == 6 and day <= 15) then
         season = opts.seasons == "yes" and "spring" or nil
     elseif month == 7 and day <= 4 then season = "fireworks"
+    elseif month == 9 and day == 17 then season = "history"
     elseif (month == 9 and day >= 22) or month == 10 or month == 11 then
         season = opts.seasons == "yes" and "autumn" or nil
-    end
-    if opts.break_fireworks == "yes" and occasion() == "break" then
-        return "fireworks", season or "fireworks"   -- the season's lights stay
     end
     return season, season
 end
@@ -200,9 +215,38 @@ local SHAMROCK = (function()
     return table.concat(parts, " ")
 end)()
 
--- A leaf about 60 x 100, point up, with its stalk at the bottom.
+-- A small leaf about 60 x 100, point up, with its stalk at the bottom (the spring garland).
 local LEAF = "m 30 0 b 52 18 62 48 50 70 b 44 80 36 84 32 86 l 32 100 l 28 100 l 28 86 " ..
              "b 24 84 16 80 10 70 b -2 48 8 18 30 0"
+
+-- A five-pointed maple leaf, about 100 x 100, with its stem at the bottom.
+local MAPLE = "m 50 0 l 57 15 l 65 11 l 61 34 l 75 21 l 79 29 l 93 25 l 87 41 l 99 47 " ..
+              "l 75 63 l 79 73 l 54 69 l 53 93 l 47 93 l 46 69 l 21 73 l 25 63 l 1 47 " ..
+              "l 13 41 l 7 25 l 21 29 l 25 21 l 39 34 l 35 11 l 43 15 l 50 0"
+
+-- A five-pointed star in a 100 x 100 box.
+local STAR = (function()
+    local pts = {}
+    for i = 0, 9 do
+        local a = -math.pi / 2 + i * math.pi / 5
+        local r = (i % 2 == 0) and 50 or 20
+        pts[#pts + 1] = string.format("%.1f %.1f", 50 + r * math.cos(a), 52 + r * math.sin(a))
+    end
+    return "m " .. pts[1] .. " l " .. table.concat(pts, " ", 2) .. " " .. pts[1]
+end)()
+
+-- A quill pen, about 40 x 100: the feather, and its shaft down to the nib.
+local QUILL = "m 22 0 b 40 14 38 46 26 70 l 24 74 b 14 56 6 30 22 0 " ..
+              "m 23 20 l 25 20 l 22 98 l 21 100 l 20 98 l 23 20"
+
+-- (marks at the corners of the 100 x 100 box: parts drawn separately then line up)
+local CORNERS100 = "m 0 0 l 0.1 0 0 0.1 m 100 100 l 99.9 100 100 99.9 "
+
+-- A slice of pie from above, about 100 x 100: the point at the bottom, the crust at the top.
+local SLICE = "m 50 98 l 8 26 b 28 6 72 6 92 26 l 50 98"
+local CRUST = "m 8 26 b 28 6 72 6 92 26 l 86 34 b 66 18 34 18 14 34 l 8 26"
+-- A whole pie: the round top and three steam slits (drawn darker over it).
+local SLITS = "m 30 46 l 44 40 l 45 43 l 31 49 m 47 56 l 62 50 l 63 53 l 48 59 m 40 68 l 55 62 l 56 65 l 41 71"
 
 -- A monarch butterfly from above, about 100 x 100, head up: orange wings with black edges.
 -- (tiny marks at two opposite corners give the wings, body and spots the same box, so they
@@ -241,6 +285,14 @@ local BULBS = {
     -- orange, gold, red, amber
     autumn = { { "&H1A7AF5&", "&H1ACCFF&", "&H2A2AD8&", "&H10A8F0&" },
                { "&H0A3570&", "&H0A5A72&", "&H141460&", "&H084A6A&" } },
+    -- golden crust, cream, cherry red, blueberry
+    piday = { { "&H3AA8E8&", "&HC8F0FF&", "&H3A2AD0&", "&HC86A4A&" },
+              { "&H14486A&", "&H5A6A72&", "&H141260&", "&H5A2A1A&" } },
+    -- cyan, lime, magenta, yellow
+    science = { { "&HF0E030&", "&H40F0A0&", "&HE040E0&", "&H30E8FF&" },
+                { "&H6A6010&", "&H186A40&", "&H601A60&", "&H10606A&" } },
+    -- history has red, white and blue bunting instead of bulbs
+    history = { { "&H3A30C8&", "&HF2F2F2&", "&H7A3A1F&" }, {} },
     -- spring has flowers instead of bulbs: petals (pink, yellow, lavender, white, peach)
     spring = { { "&HC8A0FF&", "&H60E8FF&", "&HF0B0C8&", "&HF8F8F8&", "&H90C0FF&" }, {} },
 }
@@ -260,6 +312,37 @@ local function draw_lights()
     -- Two strings: along the top of the header, and along its bottom edge (y = 128).
     local f = opts.logo ~= "" and io.open(opts.logo, "r")
     if f then f:close() end
+    if light_colours == "history" then   -- bunting: striped fans along the top, pennants below
+        local stripes = BULBS.history[1]   -- red, white, blue (from the outside in)
+        local x0 = f and 190 or 0
+        local x = x0
+        while x < width do
+            for k, r in ipairs({ 26, 18, 10 }) do
+                out[#out + 1] = string.format(
+                    "{\\an7\\pos(%.1f,0)\\bord0\\shad0\\1c%s\\p1}m 0 0 b 0 %.1f %.1f %.1f %.1f %.1f b %.1f %.1f %.1f %.1f %.1f 0{\\p0}",
+                    x + 52 - r * 2, stripes[k], r * 1.1, r * 0.4, r * 1.5, r * 2, r * 1.5,
+                    r * 3.6, r * 1.5, r * 4, r * 1.1, r * 4)
+            end
+            out[#out + 1] = string.format(   -- the rosette where two fans meet
+                "{\\an7\\pos(%.1f,-2)\\bord0\\shad0\\1c&H2AB0E0&\\p1}%s{\\p0}", x - 7, circle(7))
+            x = x + 104
+        end
+        local n = 0
+        x = 0
+        while x < width do   -- a string of small triangular flags along the header's edge
+            n = n + 1
+            out[#out + 1] = string.format(
+                "{\\an7\\pos(%d,128)\\bord0\\shad0\\1c%s\\p1}m 0 0 l 22 0 l 11 20{\\p0}",
+                x, stripes[(n % 3) + 1])
+            x = x + 30
+        end
+        out[#out + 1] = string.format(
+            "{\\an7\\pos(0,127)\\bord0\\shad0\\1c&H9AB4C8&\\p1}m 0 0 l %d 0 l %d 2 l 0 2{\\p0}", width, width)
+        lights_overlay.res_x, lights_overlay.res_y = width, 1080
+        lights_overlay.data = table.concat(out, "\n")
+        lights_overlay:update()
+        return
+    end
     for _, y in ipairs({ 2, 128 }) do
         local x = (y == 2 and f) and 190 or 0   -- leave the logo clear
         while x < width do
@@ -318,6 +401,9 @@ end
 local HEART_COLOURS = { "&H3A2AF0&", "&HC08CFF&", "&H8A3CFF&", "&HD8C8FF&" }
 local SHAMROCK_COLOURS = { "&H3AA83A&", "&H2A8A2A&", "&H60D060&", "&H50C890&" }
 local LEAF_COLOURS = { "&H1A6AE8&", "&H2A2AC0&", "&H20B4F0&", "&H1A4A90&", "&H1090E0&" }
+local FILLINGS = { "&H3020C0&", "&H1A78E0&", "&H904A3A&" }   -- cherry, pumpkin, blueberry
+local STAR_COLOURS = { "&HF2F2F2&", "&H3A30C8&", "&H8A4A28&", "&H50C0E8&" }
+local BUBBLE_COLOURS = { "&HF0E030&", "&H40F0A0&", "&HF8C0F0&", "&HFFFFFF&" }
 
 local function new_flake(width, anywhere, kind)
     local big = math.random() < (kind == "hearts" and 0.45 or 0.22)
@@ -341,6 +427,30 @@ local function new_flake(width, anywhere, kind)
         fl.speed = fl.speed * 0.6
         fl.size = big and (20 + math.random() * 22) or (2.5 + math.random() * 3)
         fl.colour = big and SHAMROCK_COLOURS[math.random(#SHAMROCK_COLOURS)] or "&H40D8FF&"
+    elseif kind == "pies" then        -- slices, whole pies and the symbol pi, tumbling slowly
+        local r = math.random()
+        fl.star = true
+        fl.shape = r < 0.4 and "slice" or (r < 0.6 and "pie" or "pi")
+        fl.size = fl.shape == "pi" and (34 + math.random() * 26) or (30 + math.random() * 22)
+        fl.speed = 35 + math.random() * 45
+        fl.spin = (math.random() < 0.5 and -1 or 1) * (15 + math.random() * 40)
+        fl.colour = fl.shape == "pi" and (math.random() < 0.5 and "&HF6F6F6&" or "&H6AC8F6&")
+                    or FILLINGS[math.random(#FILLINGS)]
+        fl.alpha = string.format("&H%02X&", 0x08 + math.random(0, 0x30))
+    elseif kind == "stars" then       -- stars, and now and then a quill pen
+        fl.star = true
+        fl.shape = math.random() < 0.15 and "quill" or "star"
+        fl.size = fl.shape == "quill" and (45 + math.random() * 20) or (14 + math.random() * 22)
+        fl.speed = 30 + math.random() * 40
+        fl.spin = (math.random() < 0.5 and -1 or 1) * (10 + math.random() * 40)
+        fl.colour = fl.shape == "quill" and "&HD8ECF4&" or STAR_COLOURS[math.random(#STAR_COLOURS)]
+        fl.alpha = string.format("&H%02X&", 0x10 + math.random(0, 0x50))
+    elseif kind == "bubbles" then     -- rising from the bottom
+        fl.y = anywhere and math.random() * 1080 or 1100 + math.random() * 200
+        fl.size = 4 + math.random() * 14
+        fl.speed = -(30 + math.random() * 50)
+        fl.sway = 4 + math.random() * 12
+        fl.colour = BUBBLE_COLOURS[math.random(#BUBBLE_COLOURS)]
     elseif kind == "leaves" then      -- every one a leaf, tumbling as it falls
         fl.star = true
         fl.size = 20 + math.random() * 22
@@ -359,12 +469,14 @@ local card_clip = ""   -- "\\iclip(...)": the cards, while lists scroll (snow fa
 local function draw_falling(out, width, now, dt, kind)
     local count = math.max(0, math.floor(tonumber(opts.snowflakes) or 60))
     if kind == "hearts" or kind == "shamrocks" then count = math.floor(count * 0.6) end   -- bigger
-    if kind == "leaves" then count = math.floor(count * 0.4) end
+    if kind == "leaves" or kind == "pies" then count = math.floor(count * 0.4) end
+    if kind == "stars" then count = math.floor(count * 0.5) end
+    if kind == "bubbles" then count = math.floor(count * 0.5) end
     while #flakes < count do flakes[#flakes + 1] = new_flake(width, true, kind) end
     while #flakes > count do table.remove(flakes) end
     for i, f in ipairs(flakes) do
         f.y = f.y + f.speed * dt
-        if f.y > 1100 then
+        if f.y > 1100 or f.y < -60 then
             flakes[i] = new_flake(width, false, kind)
             f = flakes[i]
         end
@@ -374,7 +486,36 @@ local function draw_falling(out, width, now, dt, kind)
                 "{\\an5\\pos(%.1f,%.1f)\\frz%.0f\\fscx%.0f\\fscy%.0f\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s{\\p0}",
                 x, f.y, (now * f.spin + f.phase * 57) % 360,
                 f.size * (0.25 + 0.75 * math.abs(math.cos(now * f.flip + f.phase))), f.size,
-                f.colour, f.alpha, card_clip, LEAF)
+                f.colour, f.alpha, card_clip, MAPLE)
+        elseif kind == "bubbles" then   -- a see-through bubble with a bright edge and a glint
+            out[#out + 1] = string.format(
+                "{\\an7\\pos(%.1f,%.1f)\\bord1.5\\3c%s\\3a&H50&\\shad0\\1c%s\\1a&HD0&%s\\p1}%s{\\p0}",
+                x - f.size, f.y - f.size, f.colour, f.colour, card_clip, circle(f.size))
+            out[#out + 1] = string.format(
+                "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\1c&HFFFFFF&\\1a&H40&%s\\p1}%s{\\p0}",
+                x - f.size * 0.55, f.y - f.size * 0.6, card_clip, circle(math.max(1, f.size * 0.18)))
+        elseif kind == "pies" or kind == "stars" then
+            local rot = (now * f.spin + f.phase * 57) % 360
+            local pos = string.format("\\an5\\pos(%.1f,%.1f)\\frz%.0f", x, f.y, rot)
+            if f.shape == "pi" then
+                out[#out + 1] = string.format(
+                    "{%s\\bord0\\shad1\\4c&H000000&\\4a&H80&\\fnDejaVu Sans\\b1\\fs%.0f\\1c%s\\1a%s%s}\207\128",
+                    pos, f.size, f.colour, f.alpha, card_clip)
+            elseif f.shape == "slice" or f.shape == "pie" then
+                local fill = f.shape == "slice" and SLICE or circle(50)
+                out[#out + 1] = string.format(   -- the filling, or the pie's golden top
+                    "{%s\\fscx%.0f\\fscy%.0f\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s%s{\\p0}",
+                    pos, f.size, f.size, f.shape == "slice" and f.colour or "&H3A9ADC&", f.alpha,
+                    card_clip, CORNERS100, fill)
+                out[#out + 1] = string.format(   -- the crust, or the slits
+                    "{%s\\fscx%.0f\\fscy%.0f\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s%s{\\p0}",
+                    pos, f.size, f.size, f.shape == "slice" and "&H4AA8E0&" or "&H1A5A8A&", f.alpha,
+                    card_clip, CORNERS100, f.shape == "slice" and CRUST or SLITS)
+            else
+                out[#out + 1] = string.format(
+                    "{%s\\fscx%.0f\\fscy%.0f\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s{\\p0}",
+                    pos, f.size, f.size, f.colour, f.alpha, card_clip, f.shape == "quill" and QUILL or STAR)
+            end
         elseif f.star and kind == "shamrocks" then
             out[#out + 1] = string.format(
                 "{\\an5\\pos(%.1f,%.1f)\\frz%.1f\\fscx%.0f\\fscy%.0f\\bord0\\shad0\\1c%s\\1a%s%s\\p1}%s{\\p0}",
@@ -507,6 +648,39 @@ local function draw_butterflies(out, width, now, dt)
     end
 end
 
+-- Atoms (science): a few drifting slowly, each a nucleus with three orbits and their electrons.
+local atoms = {}
+
+local function draw_atoms(out, width, now, dt)
+    while #atoms < 3 do
+        atoms[#atoms + 1] = { x = 200 + math.random() * (width - 400), y = 250 + math.random() * 700,
+                              vx = (math.random() - 0.5) * 30, vy = (math.random() - 0.5) * 20,
+                              size = 34 + math.random() * 16, spin = 1.5 + math.random(),
+                              tilt = math.random() * 60, colour = BUBBLE_COLOURS[math.random(3)] }
+    end
+    for _, a in ipairs(atoms) do
+        a.x, a.y = a.x + a.vx * dt, a.y + a.vy * dt
+        if a.x < 120 or a.x > width - 120 then a.vx = -a.vx end
+        if a.y < 220 or a.y > 1000 then a.vy = -a.vy end
+        local r = a.size
+        for k = 0, 2 do
+            local ang = a.tilt + k * 60
+            out[#out + 1] = string.format(   -- the orbit: an outline ellipse
+                "{\\an5\\pos(%.1f,%.1f)\\frz%.0f\\fscy34\\bord1.6\\3c%s\\3a&H60&\\1a&HFF&\\shad0%s\\p1}%s{\\p0}",
+                a.x, a.y, ang, a.colour, card_clip, circle(r))
+            local phi = now * a.spin + k * 2.1
+            local ex, ey = r * math.cos(phi), r * 0.34 * math.sin(phi)
+            local c, s2 = math.cos(math.rad(-ang)), math.sin(math.rad(-ang))
+            out[#out + 1] = string.format(   -- its electron
+                "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\blur1\\1c&HFFFFFF&%s\\p1}%s{\\p0}",
+                a.x + ex * c - ey * s2 - 4, a.y + ex * s2 + ey * c - 4, card_clip, circle(4))
+        end
+        out[#out + 1] = string.format(
+            "{\\an7\\pos(%.1f,%.1f)\\bord0\\shad0\\blur1.5\\1c%s%s\\p1}%s{\\p0}",
+            a.x - 7, a.y - 7, a.colour, card_clip, circle(7))
+    end
+end
+
 local function draw_snow()   -- (every frame: snow, hearts, shamrocks, leaves, butterflies, fireworks)
     local width = canvas_width()
     local now = mp.get_time()
@@ -518,6 +692,9 @@ local function draw_snow()   -- (every frame: snow, hearts, shamrocks, leaves, b
         draw_fireworks(out, width, now)
     elseif kind == "butterflies" then
         draw_butterflies(out, width, now, dt)
+    elseif kind == "bubbles" then
+        draw_falling(out, width, now, dt, kind)
+        draw_atoms(out, width, now, dt)
     elseif kind then
         draw_falling(out, width, now, dt, kind)
     end
@@ -532,13 +709,14 @@ local function decorations(on)
     if theme ~= current or (colours or "winter") ~= light_colours then   -- start afresh
         if lights_timer then lights_timer:kill(); lights_timer = nil; lights_overlay:remove() end
         if snow_timer then snow_timer:kill(); snow_timer = nil; snow_overlay:remove() end
-        flakes, bursts, next_burst, butterflies = {}, {}, 0, {}
+        flakes, bursts, next_burst, butterflies, atoms = {}, {}, 0, {}, {}
         current, light_colours = theme, colours or "winter"
     end
     local parts = theme and PARTS[theme] or {}
     if parts.lights and not lights_timer then
         draw_lights()   -- (the spring flowers don't twinkle: drawn once, and again every minute)
-        lights_timer = mp.add_periodic_timer(light_colours == "spring" and 60 or 0.7, draw_lights)
+        local still = light_colours == "spring" or light_colours == "history"   -- flowers, bunting
+        lights_timer = mp.add_periodic_timer(still and 60 or 0.7, draw_lights)
     end
     if parts.fall and not snow_timer then
         last_frame = nil
