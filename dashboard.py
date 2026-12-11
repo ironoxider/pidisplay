@@ -673,61 +673,85 @@ def load_weather(path):
 
 # ---------------------------------------------------------------- the page
 
+# Colour themes: page background, header, cards, text, highlight (headings, times, header line).
+THEMES = {
+    "hudson": {"background": "#141414", "header": "#9E1B2C", "cards": "#222222",
+               "text": "#F7F3EA", "highlight": "#F5BE1E"},
+    "navy": {"background": "#0E1A2B", "header": "#13243A", "cards": "#16283F",
+             "text": "#F2F5F9", "highlight": "#7FC4FF"},
+}
+COLOUR_PARTS = ["background", "header", "cards", "text", "highlight"]
+
+
+def theme_css(theme, overrides):
+    """:root colour variables from a theme, with any #RRGGBB overrides on top."""
+    colours = dict(THEMES.get(theme, THEMES["hudson"]))
+    for part, value in overrides.items():
+        if value and re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+            colours[part] = value
+    return (":root { --bg: %(background)s; --header: %(header)s; --card: %(cards)s; "
+            "--text: %(text)s; --hi: %(highlight)s;\n"
+            "  --muted: color-mix(in srgb, var(--text) 68%%, var(--card));\n"
+            "  --faint: color-mix(in srgb, var(--text) 45%%, var(--card));\n"
+            "  --rule: color-mix(in srgb, var(--text) 14%%, var(--card)); }\n" % colours)
+
+
 CSS = """
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 1920px; height: 1080px; overflow: hidden; }
-body { background: #0E1A2B; color: #F2F5F9;
+body { background: var(--bg); color: var(--text);
        font-family: "Liberation Sans", "DejaVu Sans", Arial, sans-serif; }
 header { height: 128px; display: flex; align-items: center; padding: 0 56px;
-         background: #13243A; border-bottom: 3px solid #2B4A70; }
+         background: var(--header); border-bottom: 4px solid var(--hi); }
 header .logo { height: 88px; max-width: 260px; object-fit: contain; margin-right: 26px; }
 header .title { font-size: 50px; font-weight: 700; letter-spacing: .5px; }
-header .date { font-size: 34px; color: #A9B9CC; margin-left: 28px; padding-left: 28px;
-               border-left: 2px solid #34506F; }
+header .date { font-size: 34px; color: color-mix(in srgb, var(--text) 75%, var(--header));
+               margin-left: 28px; padding-left: 28px;
+               border-left: 2px solid color-mix(in srgb, var(--text) 30%, var(--header)); }
 main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows: auto 1fr;
        gap: 28px; padding: 30px 40px; height: 952px; }
 .now { grid-column: 1 / 3; }
 .focus { grid-column: 1; grid-row: 2; }
 .tl { grid-column: 2; grid-row: 2; }
 .wx { grid-column: 3; grid-row: 1 / 3; }
-.card { background: #16283F; border-radius: 22px; padding: 30px 36px; overflow: hidden; }
+.card { background: var(--card); border-radius: 22px; padding: 30px 36px; overflow: hidden; }
 .now { display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
-.now .status { font-size: 76px; font-weight: 700; color: #FFFFFF; }
-.now .sub { font-size: 38px; color: #B7C6D8; }
-.now .next { width: 100%; font-size: 32px; color: #7FC4FF; margin-top: 6px; }
+.now .status { font-size: 76px; font-weight: 700; color: var(--text); }
+.now .sub { font-size: 38px; color: var(--muted); }
+.now .next { width: 100%; font-size: 32px; color: var(--hi); margin-top: 6px; }
 .now.passing { background: #1F3B2C; }
 .now.passing .status { color: #8EF0B0; }
 .focus, .tl { min-height: 0; }
-h2 { font-size: 30px; text-transform: uppercase; letter-spacing: 2px; color: #7FA6CF;
+h2 { font-size: 30px; text-transform: uppercase; letter-spacing: 2px; color: var(--hi);
      margin-bottom: 18px; }
 .section + .section { margin-top: 26px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 34px; row-gap: 14px; }
 .item .t { font-size: 34px; font-weight: 700; white-space: nowrap; overflow: hidden;
            text-overflow: ellipsis; }
-.item .s { font-size: 25px; color: #A9B9CC; white-space: nowrap; overflow: hidden;
+.item .s { font-size: 25px; color: var(--muted); white-space: nowrap; overflow: hidden;
            text-overflow: ellipsis; }
-.more { font-size: 28px; color: #7FA6CF; margin-top: 12px; }
-.empty { font-size: 34px; color: #7D8FA5; }
+.more { font-size: 28px; color: var(--hi); margin-top: 12px; }
+.empty { font-size: 34px; color: var(--faint); }
 .wx-now { display: flex; align-items: center; gap: 18px; }
 .wx-temp { font-size: 108px; font-weight: 700; line-height: 1; }
 .wx-desc { font-size: 36px; }
-.wx-meta { font-size: 28px; color: #A9B9CC; margin-top: 14px; line-height: 1.4; }
+.wx-meta { font-size: 28px; color: var(--muted); margin-top: 14px; line-height: 1.4; }
 .hours { display: flex; justify-content: space-between; margin-top: 26px; padding-top: 22px;
-         border-top: 2px solid #26405F; }
-.hour { text-align: center; font-size: 26px; color: #C9D5E3; }
-.hour b { display: block; font-size: 32px; color: #FFFFFF; }
-.days { margin-top: 18px; padding-top: 10px; border-top: 2px solid #26405F; }
+         border-top: 2px solid var(--rule); }
+.hour { text-align: center; font-size: 26px; color: var(--muted); }
+.hour b { display: block; font-size: 32px; color: var(--text); }
+.days { margin-top: 18px; padding-top: 10px; border-top: 2px solid var(--rule); }
 .day { display: grid; grid-template-columns: 96px 64px 1fr auto; align-items: center;
        font-size: 32px; padding: 6px 0; }
-.day .lo { color: #8FA3BA; }
-.day .pop { color: #5AB0FF; font-size: 24px; margin-left: 12px; }
+.day .lo { color: var(--faint); }
+.day .pop { color: var(--hi); font-size: 24px; margin-left: 12px; }
 .row { display: grid; grid-template-columns: 150px 1fr; gap: 16px; padding: 12px 0;
-       border-bottom: 1px solid #22395A; align-items: baseline; }
+       border-bottom: 1px solid var(--rule); align-items: baseline; }
 .row:last-child { border-bottom: 0; }
-.row .w { font-size: 27px; color: #7FC4FF; font-weight: 700; }
+.row .w { font-size: 27px; color: var(--hi); font-weight: 700; }
 .row .t { font-size: 29px; font-weight: 700; line-height: 1.25; display: -webkit-box;
           -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.row .p { font-size: 25px; color: #A9B9CC; white-space: nowrap; overflow: hidden;
+.row .p { font-size: 25px; color: var(--muted); white-space: nowrap; overflow: hidden;
           text-overflow: ellipsis; }
 .tag { font-size: 20px; padding: 3px 10px; border-radius: 8px; margin-right: 10px;
        vertical-align: 4px; font-weight: 700; letter-spacing: 1px; }
@@ -826,11 +850,11 @@ def logo_data(path):
     return "data:%s;base64,%s" % (kind, base64.b64encode(data).decode())
 
 
-def render(view, weather, title, now, logo=""):
+def render(view, weather, title, now, logo="", colours=""):
     date = f"{now.strftime('%A, %B')} {now.day}"
     now_cls = "card now passing" if view["status"] == "Passing time" else "card now"
     nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
-    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{colours}{CSS}</style></head><body>
 <header>{f'<img class="logo" src="{logo}" alt="">' if logo else ""}<div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
 <main>
  <div class="{now_cls}"><div class="status">{e(view["status"])}</div><div class="sub">{e(view["status_sub"])}</div>{nxt}</div>
@@ -851,6 +875,9 @@ def common_args(p):
     p.add_argument("--weather", default="/run/av-display/weather.json")
     p.add_argument("--title", default="")
     p.add_argument("--logo", default="", help="picture shown before the title")
+    p.add_argument("--theme", default="hudson", help="colour theme: " + ", ".join(THEMES))
+    for part in COLOUR_PARTS:
+        p.add_argument("--" + part, default="", help="#RRGGBB instead of the theme's " + part)
     p.add_argument("--names", default="initial", choices=["initial", "first", "full"])
     p.add_argument("--between-periods", default="yes", choices=["yes", "no"])
     p.add_argument("--now", help="pretend it is this time, e.g. '2026-12-09 10:52' (testing)")
@@ -887,7 +914,8 @@ def main(argv=None):
         print(f"  {view['timeline_title']}: " + ", ".join(f"{i['when']} {i['title']}" for i in view["timeline"]))
         return 0 if not missing else 1
 
-    page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo))
+    colours = theme_css(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS})
+    page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo), colours)
     try:
         with open(args.out, encoding="utf-8") as f:
             changed = f.read() != page

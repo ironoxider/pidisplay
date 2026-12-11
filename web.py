@@ -43,6 +43,14 @@ SESSION_HOURS = 12
 
 YESNO = ["yes", "no"]
 
+try:   # the dashboard's colour themes, to show each colour's current value
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from dashboard import THEMES
+except Exception:
+    THEMES = {}
+COLOUR_KEYS = {"DASHBOARD_BACKGROUND": "background", "DASHBOARD_HEADER": "header",
+               "DASHBOARD_CARDS": "cards", "DASHBOARD_TEXT": "text", "DASHBOARD_HIGHLIGHT": "highlight"}
+
 # (section, [(key, label, kind, help)]). kind: text, number, int, yesno, a list of choices,
 # lines (one per line, saved separated by spaces), password, zip.
 SETTINGS = [
@@ -69,6 +77,12 @@ SETTINGS = [
         ("DASHBOARD_SHEETS", "Google Sheets", "lines", "One link per line. Tabs: Bells, Lessons, Clubs, Sports, Events."),
         ("DASHBOARD_CALENDARS", "Google Calendars", "lines", "One Calendar ID per line. Put sports: in front of a calendar of games."),
         ("DASHBOARD_EVERY", "Show it after every (slides)", "int", ""),
+        ("DASHBOARD_THEME", "Colours", ["hudson", "navy"], "hudson = red, gold and black; navy = blue. The five colours below change one part each."),
+        ("DASHBOARD_BACKGROUND", "Background colour", "colour", ""),
+        ("DASHBOARD_HEADER", "Header colour", "colour", "The bar with the school name and clock."),
+        ("DASHBOARD_CARDS", "Box colour", "colour", "The boxes for the period, lessons, today and the weather."),
+        ("DASHBOARD_TEXT", "Text colour", "colour", ""),
+        ("DASHBOARD_HIGHLIGHT", "Highlight colour", "colour", "Headings, times, and the line under the header."),
         ("DASHBOARD_BETWEEN_PERIODS", "Only the dashboard between periods", "yesno", ""),
         ("DASHBOARD_NAMES", "Student names", ["initial", "first", "full"], "initial = Maya R., first = Maya, full = Maya Rodriguez"),
         ("DASHBOARD_FETCH_MINUTES", "Read the sheets and calendars every (minutes)", "int", ""),
@@ -164,6 +178,9 @@ def clean(key, raw):
     elif kind == "number":
         if not re.fullmatch(r"\d{1,3}(\.\d{1,3})?", value):
             return None, label + ": a number like 1 or 1.5"
+    elif kind == "colour":
+        if value and not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+            return None, label + ": a colour like #9E1B2C, or empty"
     elif kind == "zip":
         if value and not re.fullmatch(r"\d{5}", value):
             return None, label + ": 5 digits, or empty"
@@ -386,7 +403,7 @@ def page(title, body, csrf=None):
             "<main>" + body + "</main></body></html>")
 
 
-def field(key, label, kind, help_text, value):
+def field(key, label, kind, help_text, value, theme="hudson"):
     name = esc(key)
     if kind == "yesno" or isinstance(kind, list):
         choices = YESNO if kind == "yesno" else kind
@@ -397,6 +414,15 @@ def field(key, label, kind, help_text, value):
     elif kind == "lines":
         control = '<textarea id="%s" name="%s" spellcheck=false>%s</textarea>' % (
             name, name, esc("\n".join(value.split())))
+    elif kind == "colour":
+        default = THEMES.get(theme, THEMES.get("hudson", {})).get(COLOUR_KEYS.get(key, ""), "#808080")
+        picker = value if re.fullmatch(r"#[0-9A-Fa-f]{6}", value) else default
+        control = ('<div class="actions"><input type=color value="%s" aria-label="Pick" '
+                   'oninput="this.nextElementSibling.value=this.value" style="width:56px;height:38px;padding:2px">'
+                   '<input type=text id="%s" name="%s" value="%s" placeholder="%s (the theme\'s)" '
+                   'style="width:16em" oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value))this.previousElementSibling.value=this.value">'
+                   '<button type=button class="quiet" onclick="this.previousElementSibling.value=\'\'">Use the theme\'s</button>'
+                   '</div>') % (picker, name, name, esc(value), esc(default))
     elif kind == "password":
         hint = "(a password is set)" if value else "(none)"
         control = ('<input type=password id="%s" name="%s" autocomplete=new-password placeholder="%s">'
@@ -435,7 +461,7 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
     for section, items in SETTINGS:
         body += '<div class="card"><h2>%s</h2>' % esc(section)
         for key, label, kind, help_text in items:
-            body += field(key, label, kind, help_text, values.get(key, ""))
+            body += field(key, label, kind, help_text, values.get(key, ""), values.get("DASHBOARD_THEME") or "hudson")
         body += "</div>"
     body += ('<div class="sticky actions"><button>Save and restart the slideshow</button>'
              '<span class="help">The screen goes dark for a few seconds while it restarts.</span></div></form>')

@@ -207,6 +207,14 @@ The rest of the time it is shown first and then after every `DASHBOARD_EVERY` ph
   `lights`, `snow` or `none` to choose yourself (also on the settings page). On a Pi 3, if videos
   start to stutter, use `lights` only. They only appear on the dashboard slide, not on photos.
 
+### Colours
+
+The dashboard uses the school's colours by default (`DASHBOARD_THEME=hudson`): a red header with
+a gold line, gold headings and times, and charcoal boxes. `navy` is the earlier blue look. On the
+settings page, under **Dashboard**, five colour pickers change one part each (background, header,
+boxes, text, highlight) on top of the theme; **Use the theme's** puts a part back. The green
+"passing time" box and the small EVENT / CLUB / SPORTS labels keep their own colours.
+
 ### The schedule sheet
 
 Make one Google Sheet (or several, e.g. one the music department keeps and one the office keeps)
@@ -388,6 +396,8 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
 | `DASHBOARD_LOGO` | `/var/lib/av-display/logo.png` | The logo (uploaded on the settings page) |
 | `DASHBOARD_DECORATIONS` | `auto` | Lights and snow: `auto` (1 Dec - 6 Jan), `both`, `lights`, `snow`, `none` |
+| `DASHBOARD_THEME` | `hudson` | Colours: `hudson` (red, gold, black) or `navy` (blue) |
+| `DASHBOARD_BACKGROUND`, `_HEADER`, `_CARDS`, `_TEXT`, `_HIGHLIGHT` | *(empty)* | A colour like `#9E1B2C` for that part instead of the theme's |
 | `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |
 | `DASHBOARD_CALENDARS` | *(empty)* | Google Calendar IDs with events and games; `sports:` in front of a calendar of games |
 | `GOOGLE_KEY_FILE` | `/etc/av-display-google.json` | Service account key for reading the sheets |

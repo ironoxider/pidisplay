@@ -58,6 +58,12 @@ DASHBOARD=no
 DASHBOARD_TITLE=
 DASHBOARD_LOGO=/var/lib/av-display/logo.png   # uploaded on the settings page
 DASHBOARD_DECORATIONS=auto
+DASHBOARD_THEME=hudson
+DASHBOARD_BACKGROUND=
+DASHBOARD_HEADER=
+DASHBOARD_CARDS=
+DASHBOARD_TEXT=
+DASHBOARD_HIGHLIGHT=
 DASHBOARD_SHEETS=
 DASHBOARD_CALENDARS=
 GOOGLE_KEY_FILE=/etc/av-display-google.json
@@ -289,6 +295,9 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
     DASH_ARGS=(--key "$GOOGLE_KEY_FILE" --cache "$STATE_DIR/dashboard-cache.json"
                --fetch-minutes "$DASHBOARD_FETCH_MINUTES" --weather "$RUN_DIR/weather.json"
                --title "$DASHBOARD_TITLE" --logo "$DASHBOARD_LOGO" --names "$DASHBOARD_NAMES"
+               --theme "$DASHBOARD_THEME" --background "$DASHBOARD_BACKGROUND"
+               --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
+               --highlight "$DASHBOARD_HIGHLIGHT"
                --between-periods "$DASHBOARD_BETWEEN_PERIODS")
     for src in $DASHBOARD_SHEETS; do DASH_ARGS+=(--source "$src"); done
     for src in $DASHBOARD_CALENDARS; do DASH_ARGS+=(--source "calendar:$src"); done

@@ -83,6 +83,12 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-deco.$$
         echo "Added the logo and seasonal decoration settings to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD=' /etc/av-display.conf && ! grep -q '^DASHBOARD_THEME=' /etc/av-display.conf; then
+        sed -n '/^# Colours: hudson/,/^DASHBOARD_HIGHLIGHT=/p' av-display.conf >/tmp/av-col.$$
+        sed -i '/^DASHBOARD_DECORATIONS=/r /tmp/av-col.'$$ /etc/av-display.conf
+        rm -f /tmp/av-col.$$
+        echo "Added the dashboard colour settings to /etc/av-display.conf"
+    fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
         echo "Network folder is now checked every 2 minutes (was the old default of 15)"
