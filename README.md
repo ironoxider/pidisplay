@@ -188,7 +188,7 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
 - **During a period:** the music lessons (and clubs) in that period.
 - **Between periods:** the next period's lessons, and the slideshow pauses, so only the dashboard is
   shown until the bell (`DASHBOARD_BETWEEN_PERIODS`).
-- **Before school:** the whole day. **After school:** tomorrow's lessons and tonight's events.
+- **Before school:** the whole day. **After school:** any after-school lessons still to come, then tomorrow's lessons, and tonight's events.
   **Weekends and "No School" days:** when school is back and what's coming up.
 - **Today:** the day's events, assemblies, clubs and games (from the sheet or Google Calendar), in time order. Finished ones drop off.
 - **Weather:** now, the next hours and 5 days, for `WEATHER_ZIP`.
@@ -232,7 +232,7 @@ work (`Student`/`Name`, `Room`/`Location`, ...):
 | Tab | Columns | Notes |
 |---|---|---|
 | Bells | Period, Start, End | The same every day. `Lunch`, `Advisory` etc. can be periods too |
-| Lessons | Day, Period, Student, Instrument, Teacher, Room | Day: `Wed`, `Mon/Wed`, `MWF`, `TR`, `Daily`, or a date |
+| Lessons | Day, Period, Time, Student, Instrument, Teacher, Room | Day: `Wed`, `Mon/Wed`, `MWF`, `TR`, `Daily`, or a date. After-school lessons: leave Period empty and put the time in Time, e.g. `3:15 PM - 3:45 PM` |
 | Clubs | Day, Period *or* Time, Club, Room, Advisor | Time can be `3:00` or `3:00-4:30` |
 | Sports | Date, Time, Team, Opponent, Location | Opponent `@ St. Mark's` for away games |
 | Events | Date, Start, End, Event, Location | No time = all day. An event called "No School ..." makes it a day off |

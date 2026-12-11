@@ -7,6 +7,7 @@ recognised by its name, so any sheet can hold any of them:
 
   Bells    Period | Start | End                       the daily bell schedule
   Lessons  Day | Period (or Time) | Student | Instrument | Teacher | Room
+           (after-school lessons: leave Period empty and put the time, e.g. 3:15 PM - 3:45 PM)
   Clubs    Day | Period (or Time) | Club | Room | Advisor
   Sports   Date | Time | Team | Opponent | Location
   Events   Date | Start | End | Event | Location     assemblies, picture day, "No school", ...
@@ -559,11 +560,22 @@ def plan(rows, now, name_style, between_periods):
                              "kind": "clubs"})
         return sections
 
+    def after_school(day, after_min=None, suffix=""):   # lessons with a time after the last bell
+        slots = {}
+        for r in rows["lessons"]:
+            if day_matches(r["day"], day) and r["start_min"] is not None and period_of(r, bells) is None:
+                end = r["end_min"] if r["end_min"] is not None else r["start_min"] + 30
+                if after_min is None or end > after_min:
+                    slots.setdefault(r["start_min"], []).append(r)
+        return [{"heading": f"Music lessons · {fmt_time(t)}{suffix}",
+                 "items": [lesson_item(r, name_style) for r in slot], "kind": "lessons"}
+                for t, slot in sorted(slots.items())]
+
     def whole_day(day, suffix=""):   # every period's lessons and clubs, in bell order
         out = []
         for b in bells:
             out += focus_for(day, {b["key"]}, lambda what, b=b: f"{what} · {period_label(b['name'])}{suffix}")
-        return out
+        return out + after_school(day, suffix=suffix)
 
     if not school_day(rows, bells, today):
         nxt = next_school_day(rows, bells, today)
@@ -607,7 +619,7 @@ def plan(rows, now, name_style, between_periods):
         if not view["timeline"]:
             view["timeline_title"] = f"Coming up {tomorrow.strftime('%A')}"
             view["timeline"] = timeline(rows, bells, tomorrow)
-        view["focus"] = whole_day(tomorrow, f" {tomorrow.strftime('%a')}")
+        view["focus"] = after_school(today, now_min) or whole_day(tomorrow, f" {tomorrow.strftime('%a')}")
     return view
 
 
