@@ -438,8 +438,11 @@ The entries come from two places:
   `12-11`), `Year`, `Kind` and `Text`. Add your own (school milestones, alumni, local history),
   or delete any you don't want, then run `sudo ./install.sh` again.
 - **Wikipedia's "On this day"** (up to half of them), read once a day. Entries about anything
-  sexual, massacres, terror attacks, murders and the like are left out (wars and other plain
-  history stay in). Turn this off with **Add entries from Wikipedia** (`THISDAY_WIKIPEDIA=no`)
+  sexual, massacres, terror attacks, murders and the like are left out. Disasters and wars stay
+  in (they're history), but without the gruesome details: a death toll at the end of an entry
+  ("..., killing all 256 people on board") is cut off, and an entry that can't lose it is skipped.
+  The lighter entries come first (inventions, firsts, space, sport, music, animals, records),
+  then plain history, with wars, politics and disasters last. Turn this off with **Add entries from Wikipedia** (`THISDAY_WIKIPEDIA=no`)
   to show only the school's list.
 
 **On April 1** the slide shows made-up, silly entries instead ("Someone accidentally prints out the

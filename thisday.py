@@ -27,7 +27,10 @@ sys.path.insert(0, HERE)
 import dashboard  # noqa: E402  (the colours, the logo)
 
 
-WIKIPEDIA = "https://en.wikipedia.org/api/rest_v1/feed/onthisday/selected/{m:02d}/{d:02d}"
+# "selected" is Wikipedia's short list for the day, "events" the long one; both are read and
+# the lightest entries win (see whimsy()).
+WIKIPEDIA = "https://en.wikipedia.org/api/rest_v1/feed/onthisday/{feed}/{m:02d}/{d:02d}"
+FEEDS = ("selected", "events")
 USER_AGENT = "AV-Display/1.0 (school lobby display; https://github.com/ironoxider/pidisplay)"
 SHOW = 8             # entries on the slide
 FROM_WIKIPEDIA = 4   # of which (at most) this many from Wikipedia
@@ -43,21 +46,80 @@ BLOCKED = [
     # massacres, terror, killings, cruelty
     "massacre", "genocide", "holocaust", "pogrom", "ethnic cleansing", "atrocit", "slaughter",
     "mass shooting", "school shooting", "shooting spree", "gunman", "gunmen", "terroris",
-    "suicide", "suicide bomb", "car bomb", "hostage", "kidnap", "abduct", "murder", "killing",
+    "suicide", "suicide bomb", "car bomb", "hostage", "kidnap", "abduct", "murder",
     "serial killer", "lynch", "behead", "decapitat", "tortur", "mutilat", "cannibal",
     "execution", "executed", "hanged", "electrocuted", "burned at the stake", "child abuse",
     "abuse", "overdose", "heroin", "cocaine", "mass grave", "death camp", "concentration camp",
     "extermination", "starvation",
+    # death tolls and injuries (what can be is cut off the entry first, see trim())
+    "killed", "kills", "killing", "death toll", "with the loss of", "deaths", "dead", "loss of life", "casualt",
+    "fatalit", "victim", "wounded", "injur", "perish", "drown", "burned alive", "bodies",
+    "corpse", "bloodbath", "gruesome", "maimed",
 ]
 _BLOCKED = re.compile(r"(?i)\b(" + "|".join(re.escape(w) for w in BLOCKED) + r")")
 
+# The death toll at the end of an entry ("..., killing all 256 people on board.") is cut off,
+# so the entry can still be shown.
+_TOLL = re.compile(
+    r"(?i)(?:,|;|\s-|\s–|\s—)\s*(?:killing|kills|leaving|causing|resulting in|with the loss of|"
+    r"claiming|taking)\b[^.;]*?\b(?:dead|deaths?|killed|lives|life|people|passengers|crew|"
+    r"miners|workers|soldiers|sailors|residents|men|women|children|hands|aboard|board|casualt\w*|fatalit\w*|injur\w*|wounded)\b[^.;]*")
+
+def trim(text):
+    """The entry without its location notes ("(pictured)") and death toll."""
+    text = re.sub(r"\s*\((?:pictured|shown|left|right|center|centre|top|bottom)[^)]*\)", "", text)
+    text = _TOLL.sub("", text)
+    text = re.sub(r"(?i),?\s+with the loss of (?:all|\d[\d,]*|[a-z-]+) (?:\w+ )?(?:men|lives|"
+                  r"people|crew|hands|passengers|sailors|soldiers)\b[^.;]*", "", text)
+    return re.sub(r"\s+([.,;])", r"\1", text).strip()
+
+
 def blocked(item):
     """The word that keeps a Wikipedia entry off the screen, or None."""
-    text = item.get("text", "") + " " + " ".join(
+    text = trim(item.get("text", "")) + " " + " ".join(
         (p.get("normalizedtitle") or p.get("title") or "") + " " + (p.get("description") or "")
         for p in item.get("pages", []))
     m = _BLOCKED.search(text)
     return m.group(1).lower() if m else None
+
+
+# Lighter entries first: words that make an entry fun for students add to its score, words
+# of war and politics take away from it (matched at the start of a word, like BLOCKED).
+FUN = [
+    "invent", "patent", "toy", "game", "puzzle", "crossword", "cartoon", "animat", "comic",
+    "film", "movie", "premiere", "song", "album", "music", "band", "orchestra", "symphony",
+    "first", "discover", "dinosaur", "fossil", "animal", "zoo", "dog", "cat", "bird", "elephant",
+    "panda", "whale", "food", "chocolate", "candy", "pizza", "ice cream", "cookie", "sandwich",
+    "space", "astronaut", "moon", "planet", "comet", "telescope", "satellite", "rocket",
+    "olympic", "champion", "world record", "chess", "baseball", "basketball", "football",
+    "soccer", "hockey", "tennis", "museum", "library", "national park", "theme park",
+    "opens to the public", "opened to the public", "broadcast", "radio", "television",
+    "telephone", "computer", "internet", "website", "robot", "airplane", "aircraft", "flight",
+    "balloon", "science", "scientist", "nobel", "youngest", "book", "novel", "author",
+    "poem", "painting", "artist", "photograph", "encyclopedia", "school", "student", "children",
+]
+SERIOUS = [
+    "war", "battle", "army", "troops", "soldier", "invasion", "invade", "siege", "military",
+    "coup", "revolution", "rebel", "insurgen", "assassin", "occupation", "occupied", "annex",
+    "nuclear", "missile", "weapon", "regime", "junta", "dictator", "martial law", "uprising",
+    "election", "elected", "parliament", "congress", "senate", "court", "resolution", "treaty",
+    "sanction", "protest", "riot", "arrest", "prison", "impeach", "communist", "secession",
+    "nazi", "hitler", "captur", "fascis", "outlaw",
+    # disasters are history too, but the lighter entries come first
+    "disaster", "crash", "collision", "collided", "derail", "shipwreck", "sank", "sink",
+    "capsiz", "explosion", "explode", "bomb", "earthquake", "tsunami", "hurricane", "tornado",
+    "flood", "fire", "famine", "epidemic", "pandemic", "plague", "eruption", "erupt",
+]
+_FUN = re.compile(r"(?i)\b(" + "|".join(re.escape(w) for w in FUN) + r")")
+_SERIOUS = re.compile(r"(?i)\b(" + "|".join(re.escape(w) for w in SERIOUS) + r")")
+
+def whimsy(item):
+    """How light an entry is: above 0 fun, 0 neutral, below 0 war or politics."""
+    text = item.get("text", "") + " " + " ".join(
+        (p.get("description") or "") for p in item.get("pages", [])[:2])
+    return min(3, len(set(m.lower() for m in _FUN.findall(text)))) \
+        - 2 * len(set(m.lower() for m in _SERIOUS.findall(text))) \
+        - (len(trim(item.get("text", ""))) > 190)   # too long for its card
 
 
 def read_csv(path, month, day):
@@ -81,9 +143,9 @@ def read_csv(path, month, day):
 
 
 def fetch_wikipedia(month, day, cache_dir, log=print):
-    """Wikipedia's selected "On this day" entries, read once a day (kept in cache_dir)."""
+    """Wikipedia's "On this day" entries (both lists), read once a day (kept in cache_dir)."""
     os.makedirs(cache_dir, exist_ok=True)
-    path = os.path.join(cache_dir, f"wikipedia-{month:02d}-{day:02d}.json")
+    path = os.path.join(cache_dir, f"wikipedia-all-{month:02d}-{day:02d}.json")
     try:
         if time.time() - os.stat(path).st_mtime < 20 * 3600:
             with open(path, encoding="utf-8") as f:
@@ -92,10 +154,18 @@ def fetch_wikipedia(month, day, cache_dir, log=print):
         pass
     try:
         import requests
-        resp = requests.get(WIKIPEDIA.format(m=month, d=day), timeout=30,
-                            headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        resp.raise_for_status()
-        items = resp.json().get("selected", [])
+        feeds, errors = {}, []
+        for feed in FEEDS:   # one list is better than none
+            try:
+                resp = requests.get(WIKIPEDIA.format(feed=feed, m=month, d=day), timeout=30,
+                                    headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+                resp.raise_for_status()
+                feeds[feed] = resp.json().get(feed, [])
+            except Exception as err:
+                errors.append(err)
+        if not feeds:
+            raise errors[0]
+        items = merge(feeds)
     except Exception as err:   # no network, or Wikipedia is down: yesterday's file, or nothing
         log(f"thisday: could not read Wikipedia ({err})")
         try:
@@ -107,6 +177,18 @@ def fetch_wikipedia(month, day, cache_dir, log=print):
         json.dump(items, f)
     os.replace(path + ".tmp", path)
     return items
+
+
+def merge(feeds):
+    """One list from Wikipedia's lists, without the entries that are on both."""
+    out, seen = [], set()
+    for feed in FEEDS:
+        for item in feeds.get(feed) or []:
+            key = (item.get("year"), re.sub(r"\W+", "", item.get("text", "").lower())[:40])
+            if key not in seen:
+                seen.add(key)
+                out.append(item)
+    return out
 
 
 def picture(item, cache_dir):
@@ -134,11 +216,21 @@ def picture(item, cache_dir):
 
 def choose(school, wiki, date):
     """Up to SHOW entries: up to FROM_WIKIPEDIA from Wikipedia, the rest the school's own
-    (either fills in for the other), the same all day, oldest first."""
+    (either fills in for the other), the same all day, oldest first. From Wikipedia the
+    lightest entries are taken (see whimsy()), then the plainer ones if there aren't enough."""
     rnd = random.Random(date.toordinal())
     school, wiki = school[:], wiki[:]
     rnd.shuffle(school)
     rnd.shuffle(wiki)
+    wiki.sort(key=lambda i: -i["score"])   # a stable sort: the same score stays shuffled
+    # one entry a year: the two Wikipedia lists (and the school's) often tell the same story
+    years = {str(i["year"]) for i in school}
+    unique = []
+    for i in wiki:
+        if str(i["year"]) not in years:
+            years.add(str(i["year"]))
+            unique.append(i)
+    wiki = unique
     n_wiki = min(len(wiki), max(FROM_WIKIPEDIA, SHOW - len(school)))
     picked = wiki[:n_wiki] + school[:SHOW - n_wiki]
     return sorted(picked, key=lambda i: int(re.sub(r"\D", "", str(i["year"])) or 0))
@@ -234,7 +326,7 @@ def main(argv=None):
     wiki_raw = []
     if args.wikipedia_file and not fools:
         with open(args.wikipedia_file, encoding="utf-8") as f:
-            wiki_raw = json.load(f).get("selected", [])
+            wiki_raw = merge(json.load(f))
     elif args.wikipedia == "yes" and not fools:
         wiki_raw = fetch_wikipedia(today.month, today.day, args.cache, log)
     wiki, dropped = [], []
@@ -243,16 +335,16 @@ def main(argv=None):
         if why:
             dropped.append((why, item))
         elif item.get("text") and item.get("year") is not None:
-            text = re.sub(r"\s*\((?:pictured|shown|left|right|center|centre|top|bottom)[^)]*\)", "", item["text"])
+            text = trim(item["text"])
             wiki.append({"year": item["year"], "text": text, "kind": "wikipedia",
-                         "source": "wikipedia", "raw": item})
+                         "source": "wikipedia", "raw": item, "score": whimsy(item)})
     entries = choose(school, wiki, today)
 
     if args.cmd == "check":
         print(f"{today:%B} {today.day}: {len(school)} of the school's own, {len(wiki)} from Wikipedia "
               f"({len(dropped)} filtered out)")
         for i in entries:
-            print(f"  {i['year']}  [{i['source']}] {i['text']}")
+            print(f"  {i['year']}  [{i['source']}{' %+d' % i['score'] if 'score' in i else ''}] {i['text']}")
         for why, item in dropped:
             print(f"  filtered ({why}): {item.get('year')} {item.get('text', '')[:90]}")
         return 0
