@@ -73,6 +73,8 @@ DASHBOARD_CALENDARS=
 GOOGLE_KEY_FILE=/etc/av-display-google.json
 DASHBOARD_EVERY=4
 DASHBOARD_BETWEEN_PERIODS=yes
+DASHBOARD_BETWEEN_TITLE="Head to class"
+DASHBOARD_HURRY_SECONDS=60
 DASHBOARD_NAMES=initial
 DASHBOARD_FETCH_MINUTES=5
 DASHBOARD_SCROLL=yes
@@ -99,6 +101,7 @@ DASH_PNG=$DASH_DIR/dashboard.png
 DASH_MODE=$RUN_DIR/dashboard-mode
 DASH_STRIPS=$RUN_DIR/strips/strips.json   # long lists that scroll (in RAM): where they are
 DASH_OCCASION=$RUN_DIR/dashboard-occasion   # "break" on the last day before a break
+DASH_COUNTDOWN=$RUN_DIR/dashboard-countdown   # between classes: when the next bell rings
 DASH_SLIDES=$RUN_DIR/slides.list   # the slideshow's photos: one fills an empty lessons box
 THISDAY_HTML=$RUN_DIR/thisday.html
 THISDAY_PNG=$DASH_DIR/thisday.png   # "This day in history" (thisday.py), made once a day
@@ -204,7 +207,7 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local bar=()
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ] || [ "$THISDAY" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-thisday=$THISDAY_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-screen_file=$SCREEN_FILE")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-thisday=$THISDAY_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-countdown_file=$DASH_COUNTDOWN,avdisplay-screen_file=$SCREEN_FILE")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -355,7 +358,8 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --theme "$DASHBOARD_THEME" --background "$DASHBOARD_BACKGROUND"
                --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
                --highlight "$DASHBOARD_HIGHLIGHT"
-               --between-periods "$DASHBOARD_BETWEEN_PERIODS"
+               --between-periods "$DASHBOARD_BETWEEN_PERIODS" --between-title "$DASHBOARD_BETWEEN_TITLE"
+               --hurry-seconds "${DASHBOARD_HURRY_SECONDS:-60}"
                --decorations "$DASHBOARD_DECORATIONS" --break-fireworks "$DASHBOARD_BREAK_FIREWORKS"
                --seasons "$DASHBOARD_SEASONS" --holiday-colours "$DASHBOARD_HOLIDAY_COLOURS"
                --event-themes "$DASHBOARD_EVENT_THEMES"
@@ -377,7 +381,8 @@ dashboard_loop() {
     mkdir -p "$DASH_DIR" "${DASH_STRIPS%/*}"
     while true; do
         out=$(python3 -I "$LIB/dashboard.py" build "${DASH_ARGS[@]}" --scroll "$DASH_SCROLL" \
-              --out "$DASH_HTML" --mode-file "$DASH_MODE" --occasion-file "$DASH_OCCASION")
+              --out "$DASH_HTML" --mode-file "$DASH_MODE" --occasion-file "$DASH_OCCASION" \
+              --countdown-file "$DASH_COUNTDOWN")
         # Again when the page changed, or the screen turned out to be a different size.
         if [ "$out" = changed ] || [ ! -s "$DASH_PNG" ] ||
            { [ "$DASH_SCROLL" = yes ] && [ "$(screen_scale)" != "$DASH_SCALE" ]; }; then
@@ -456,7 +461,7 @@ run_mpv() {
         THISDAY_PID=$!
     fi
     local pause=30
-    [ "$DASHBOARD" = yes ] && pause=10   # notice the start of passing time quickly
+    [ "$DASHBOARD" = yes ] && pause=10   # notice quickly when a class ends
     while true; do
         folder=$(pick_folder)
         mapfile -t files < <(media_for "$folder")

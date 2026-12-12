@@ -186,8 +186,10 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
 - **Header:** school name, date and a live clock.
 - **Now:** the current period and when the next one starts.
 - **During a period:** the music lessons (and clubs) in that period.
-- **Between periods:** the next period's lessons, and the slideshow pauses, so only the dashboard is
-  shown until the bell (`DASHBOARD_BETWEEN_PERIODS`).
+- **Between classes:** "Head to class" (`DASHBOARD_BETWEEN_TITLE`) and a live countdown to the next
+  bell, which turns red and flashes for the last minute (`DASHBOARD_HURRY_SECONDS`), plus the next
+  period's lessons. The slideshow pauses, so only the dashboard is shown until the bell
+  (`DASHBOARD_BETWEEN_PERIODS`).
 - **Before school:** the whole day. **After school:** any after-school lessons still to come, then tomorrow's lessons, and tonight's events.
   **Weekends and "No School" days:** when school is back and what's coming up.
 - **Coming up:** the rest of today's events, assemblies, clubs and games (from the sheet or Google
@@ -253,7 +255,7 @@ The dashboard uses the school's colours by default (`DASHBOARD_THEME=hudson`): a
 a gold line, gold headings and times, and charcoal boxes. `navy` is the earlier blue look. On the
 settings page, under **Dashboard**, five colour pickers change one part each (background, header,
 boxes, text, highlight) on top of the theme; **Use the theme's** puts a part back. The green
-"passing time" box and the small EVENT / CLUB / SPORTS labels keep their own colours.
+"between classes" box and the small EVENT / CLUB / SPORTS labels keep their own colours.
 
 ### The schedule sheet
 
@@ -508,7 +510,9 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_CALENDARS` | *(empty)* | Google Calendar IDs with events and games; `sports:` in front of a calendar of games |
 | `GOOGLE_KEY_FILE` | `/etc/av-display-google.json` | Service account key for reading the sheets |
 | `DASHBOARD_EVERY` | `4` | Show the dashboard after every this many photos/videos |
-| `DASHBOARD_BETWEEN_PERIODS` | `yes` | Only the dashboard during passing time |
+| `DASHBOARD_BETWEEN_PERIODS` | `yes` | Only the dashboard between classes |
+| `DASHBOARD_BETWEEN_TITLE` | `Head to class` | The heading between classes, next to the countdown to the bell |
+| `DASHBOARD_HURRY_SECONDS` | `60` | The countdown turns red and flashes for this many seconds before the bell (0 = never) |
 | `DASHBOARD_NAMES` | `initial` | Students as `initial` (Maya R.), `first` (Maya) or `full` |
 | `DASHBOARD_FETCH_MINUTES` | `5` | How often the sheets are read |
 | `DASHBOARD_SCROLL` | `yes` | Lists too long for their box scroll slowly; `no` = they end in "+ 3 more" |

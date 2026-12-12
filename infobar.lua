@@ -26,6 +26,7 @@ local opts = {
     snowflakes = 60,      -- how many (fewer = less work for a Pi 3)
     logo = "",            -- the dashboard's logo: the top string of lights starts after it
     strips = "",          -- dashboard.py's strips.json: the lists that scroll
+    countdown_file = "",  -- dashboard.py: when the next bell rings, between classes
     screen_file = "",     -- where to write the screen's size, so the dashboard is drawn to fit
     scroll_speed = 40,    -- pixels a second (at 1080 lines)
     scroll_pause = 4,     -- seconds at the top of the list each time round
@@ -830,6 +831,61 @@ local function scroll_update()
     end
 end
 
+-- ---------------------------------------------------------------- countdown to the bell
+-- Between classes, dashboard.py writes "SECONDS-SINCE-1970 HURRY-SECONDS" to countdown_file;
+-- the minutes and seconds left are drawn in the top right of the dashboard's first box, and
+-- flash red for the last HURRY-SECONDS.
+
+local countdown_overlay = mp.create_osd_overlay("ass-events")
+countdown_overlay.z = 4
+local countdown_timer = nil
+local bell_at, hurry, bell_read = nil, 60, -1
+
+local function countdown_frame()
+    local now = mp.get_time()
+    if now - bell_read >= 2 then   -- the file changes at most every 20 s
+        bell_read = now
+        local f = opts.countdown_file ~= "" and io.open(opts.countdown_file, "r")
+        local line = f and (f:read("*l") or "") or ""
+        if f then f:close() end
+        local a, b = line:match("^(%d+)%s+(%d+)")
+        bell_at, hurry = tonumber(a), tonumber(b) or 60
+    end
+    local left = bell_at and (bell_at - os.time()) or -1
+    if showing ~= "clock" or left < 0 or left > 3600 then
+        countdown_overlay:remove()
+        return
+    end
+    -- Where mpv put the 1920 x 1080 dashboard on the 1080-line canvas.
+    local width = canvas_width()
+    local k = math.min(width / 1920, 1)
+    local ox, oy = (width - 1920 * k) / 2, (1080 - 1080 * k) / 2
+    local colour, alpha = "&HB0F08E&", "&H00&"     -- the box's green
+    if left <= hurry then                         -- about to be late: red, flashing
+        colour = "&H5A5AFF&"
+        local frac = select(2, math.modf(mp.get_time()))
+        alpha = frac < 0.55 and "&H00&" or "&HB0&"
+    end
+    countdown_overlay.res_x, countdown_overlay.res_y = width, 1080
+    countdown_overlay.data = string.format(
+        "{\\an9\\pos(%.1f,%.1f)\\bord0\\shad0\\fnAlike\\fs%.0f\\1c%s\\1a%s}%d:%02d",
+        ox + 1250 * k, oy + 172 * k, 124 * k, colour, alpha, math.floor(left / 60), left % 60)
+    countdown_overlay:update()
+end
+
+local function countdown_update()   -- (re)start the countdown while the dashboard is up
+    if showing == "clock" and opts.countdown_file ~= "" then
+        if not countdown_timer then
+            bell_read = -1
+            countdown_timer = mp.add_periodic_timer(0.25, countdown_frame)
+            countdown_frame()
+        end
+    elseif countdown_timer then
+        countdown_timer:kill(); countdown_timer = nil
+        countdown_overlay:remove()
+    end
+end
+
 local function report_screen()
     if opts.screen_file == "" then return end
     local w, h = mp.get_osd_size()
@@ -861,6 +917,7 @@ mp.register_event("file-loaded", function()
     end
     decorations(showing == "clock" or showing == "still")
     scroll_update()
+    countdown_update()
     draw()
 end)
 mp.observe_property("osd-dimensions", "native", function()

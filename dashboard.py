@@ -669,12 +669,12 @@ def upcoming(rows, bells, today, now_min, days):
     return "Coming up", entries + later
 
 
-def plan(rows, now, name_style, between_periods, upcoming_days=0):
+def plan(rows, now, name_style, between_periods, upcoming_days=0, between_title="Head to class"):
     """Decide everything the dashboard shows at this moment."""
     today, now_min = now.date(), now.hour * 60 + now.minute
     bells = bell_schedule(rows["bells"])
     view = {"status": "", "status_sub": "", "next": "", "focus": [], "timeline_title": "Today",
-            "timeline": [], "exclusive": False}
+            "timeline": [], "exclusive": False, "between": False, "countdown": None}
 
     def focus_for(day, keys, heading_for):
         sections = []
@@ -729,8 +729,11 @@ def plan(rows, now, name_style, between_periods, upcoming_days=0):
                 view["next"] = f"Next: {period_label(nxt['name'])} at {fmt_time(nxt['start'])}"
             focus_bell, word = cur, "now"
         else:
-            view["status"] = "Passing time"
+            # Between classes: infobar.lua counts down to the bell in the box's right-hand end.
+            view["status"] = between_title or "Head to class"
             view["status_sub"] = f"{period_label(nxt['name'])} starts at {fmt_time(nxt['start'])}"
+            view["between"] = True
+            view["countdown"] = (nxt["start"], period_label(nxt["name"]))
             view["exclusive"] = between_periods
             focus_bell, word = nxt, "next"
         label = period_label(focus_bell["name"])
@@ -873,8 +876,12 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
                color: var(--text); }
 .now .sub { font-size: 38px; color: var(--muted); }
 .now .next { width: 100%; font-size: 32px; color: var(--hi); margin-top: 6px; }
-.now.passing { background: #1F3B2C; }
+.now.passing { background: #1F3B2C; position: relative; min-height: 214px; padding-right: 420px; }
 .now.passing .status { color: #8EF0B0; }
+/* The countdown: infobar.lua draws the minutes and seconds above the words (top right). */
+.now .cd { position: absolute; top: 26px; right: 40px; width: 380px; height: 158px;
+           display: flex; align-items: flex-end; justify-content: flex-end;
+           font-size: 28px; font-weight: 500; color: #8EF0B0; opacity: .85; text-align: right; }
 .focus, .tl { min-height: 0; display: flex; flex-direction: column; }
 .focus.slide { padding: 0; position: relative; }
 .focus.slide .bg { position: absolute; inset: -60px; background-size: cover;
@@ -1168,8 +1175,11 @@ def logo_data(path):
 
 def render(view, weather, title, now, logo="", colours="", scroll=False, slide=""):
     date = f"{now.strftime('%A, %B')} {now.day}"
-    now_cls = "card now passing" if view["status"] == "Passing time" else "card now"
+    now_cls = "card now passing" if view.get("between") else "card now"
     nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
+    if view.get("countdown"):
+        nxt += f'<div class="cd">until {e(view["countdown"][1])}</div>'
+
     if slide and not view["focus"]:   # nothing to list: a slide from the slideshow instead
         focus = (f'<div class="card focus slide"><div class="bg" style="background-image:url({slide})">'
                  f'</div><img src="{slide}" alt=""></div>')
@@ -1213,6 +1223,10 @@ def common_args(p):
     p.add_argument("--slides", default="", help="file listing the slideshow's photos: one fills "
                    "the lessons box when it has nothing to show")
     p.add_argument("--thumbs", default="/run/av-display/slide-thumbs")
+    p.add_argument("--between-title", default="Head to class",
+                   help="the heading between classes (with a countdown to the next bell)")
+    p.add_argument("--hurry-seconds", type=int, default=60,
+                   help="the countdown flashes for this many seconds before the bell")
     p.add_argument("--now", help="pretend it is this time, e.g. '2026-12-09 10:52' (testing)")
 
 
@@ -1225,6 +1239,8 @@ def main(argv=None):
     b.add_argument("--mode-file", required=True)
     b.add_argument("--occasion-file", default="",
                    help="gets the decoration theme and its lights (for infobar.lua), or \"none\"")
+    b.add_argument("--countdown-file", default="",
+                   help="gets the next bell's time between classes, for infobar.lua (else empty)")
     b.add_argument("--scroll", default="no", choices=["yes", "no"], help="long lists scroll (mpv)")
     c = sub.add_parser("check")
     common_args(c)
@@ -1248,7 +1264,8 @@ def main(argv=None):
     cache = refresh_cache(args.source, args.key, args.cache, args.fetch_minutes,
                           force=(args.cmd == "check"), log=log)
     rows = read_rows(cache)
-    view = plan(rows, now, args.names, args.between_periods == "yes", args.upcoming_days)
+    view = plan(rows, now, args.names, args.between_periods == "yes", args.upcoming_days,
+                args.between_title)
     deco = decoration(rows, now, args.decorations, args.break_fireworks == "yes", args.seasons == "yes",
                       args.event_themes)
 
@@ -1289,6 +1306,15 @@ def main(argv=None):
             f.write((f"{deco[0]} {deco[1]}" if deco[0] else "none") + "\n")
         os.chmod(args.occasion_file + ".tmp", 0o644)
         os.replace(args.occasion_file + ".tmp", args.occasion_file)
+    if args.countdown_file:   # "SECONDS-SINCE-1970 HURRY-SECONDS": when the next bell rings
+        line = ""
+        if view["countdown"]:
+            bell = dt.datetime.combine(now.date(), dt.time(view["countdown"][0] // 60, view["countdown"][0] % 60))
+            line = "%d %d\n" % (round(time.time() + (bell - now).total_seconds()), args.hurry_seconds)
+        with open(args.countdown_file + ".tmp", "w") as f:
+            f.write(line)
+        os.chmod(args.countdown_file + ".tmp", 0o644)
+        os.replace(args.countdown_file + ".tmp", args.countdown_file)
     mode = "exclusive" if view["exclusive"] else "rotate"
     with open(args.mode_file + ".tmp", "w") as f:
         f.write(mode + "\n")

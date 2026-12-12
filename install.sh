@@ -137,6 +137,12 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-td.$$
         echo "Added the This day in history slide to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD_BETWEEN_PERIODS=' /etc/av-display.conf && ! grep -q '^DASHBOARD_BETWEEN_TITLE=' /etc/av-display.conf; then
+        grep -E '^DASHBOARD_(BETWEEN_TITLE|HURRY_SECONDS)=' av-display.conf >/tmp/av-cd.$$
+        sed -i '/^DASHBOARD_BETWEEN_PERIODS=/r /tmp/av-cd.'$$ /etc/av-display.conf
+        rm -f /tmp/av-cd.$$
+        echo "Added the countdown to the bell to /etc/av-display.conf"
+    fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
         echo "Network folder is now checked every 2 minutes (was the old default of 15)"
