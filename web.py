@@ -49,7 +49,8 @@ try:   # the dashboard's colour themes, to show each colour's current value
 except Exception:
     THEMES = {}
 COLOUR_KEYS = {"DASHBOARD_BACKGROUND": "background", "DASHBOARD_HEADER": "header",
-               "DASHBOARD_CARDS": "cards", "DASHBOARD_TEXT": "text", "DASHBOARD_HIGHLIGHT": "highlight"}
+               "DASHBOARD_CARDS": "cards", "DASHBOARD_TEXT": "text", "DASHBOARD_HIGHLIGHT": "highlight",
+               "DASHBOARD_BETWEEN_COLOUR": "highlight"}
 
 # (section, [(key, label, kind, help)]). kind: text, number, int, yesno, a list of choices,
 # lines (one per line, saved separated by spaces), password, zip.
@@ -99,6 +100,9 @@ SETTINGS = [
         ("DASHBOARD_BETWEEN_PERIODS", "Only the dashboard between classes", "yesno", ""),
         ("DASHBOARD_BETWEEN_TITLE", "Heading between classes", "text",
          "Shown between classes, next to a countdown to the next bell. E.g. Head to class, On your way, Next class soon."),
+        ("DASHBOARD_BETWEEN_COLOUR", "Colour between classes", "colour",
+         "The \u201cHead to class\u201d box and the countdown. Empty (\u201cUse the theme\u2019s\u201d) = match the theme's "
+         "highlight colour, so it changes with the holidays. #8EF0B0 = the green it used to be."),
         ("DASHBOARD_COUNTDOWN", "Countdown to the bell", "yesno",
          "Between classes, and in the last 10 minutes before the first bell. no = only \u201c3rd Period starts at 10:45 AM\u201d."),
         ("DASHBOARD_HURRY_SECONDS", "Countdown flashes for the last (seconds)", "int",

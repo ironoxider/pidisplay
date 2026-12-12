@@ -830,15 +830,23 @@ THEMES = {
 COLOUR_PARTS = ["background", "header", "cards", "text", "highlight"]
 
 
-def theme_css(theme, overrides, holiday=None):
-    """:root colour variables from a theme, then a holiday's colours, then any #RRGGBB overrides."""
+def theme_colours(theme, overrides, holiday=None, between=""):
+    """The colours: a theme, then a holiday's colours, then any #RRGGBB overrides. "between"
+    (the box between classes and its countdown) is the highlight colour unless one is given."""
     colours = dict(THEMES.get(theme, THEMES["hudson"]))
     colours.update(HOLIDAY_COLOURS.get(holiday, {}))
     for part, value in overrides.items():
         if value and re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
             colours[part] = value
+    colours["between"] = between if re.fullmatch(r"#[0-9A-Fa-f]{6}", between or "") else colours["highlight"]
+    return colours
+
+
+def theme_css(theme, overrides, holiday=None, between=""):
+    """:root colour variables (see theme_colours)."""
+    colours = theme_colours(theme, overrides, holiday, between)
     return (":root { --bg: %(background)s; --header: %(header)s; --card: %(cards)s; "
-            "--text: %(text)s; --hi: %(highlight)s;\n"
+            "--text: %(text)s; --hi: %(highlight)s; --between: %(between)s;\n"
             "  --muted: color-mix(in srgb, var(--text) 68%%, var(--card));\n"
             "  --faint: color-mix(in srgb, var(--text) 45%%, var(--card));\n"
             "  --rule: color-mix(in srgb, var(--text) 14%%, var(--card)); }\n" % colours)
@@ -884,13 +892,13 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
                color: var(--text); }
 .now .sub { font-size: 38px; color: var(--muted); }
 .now .next { width: 100%; font-size: 32px; color: var(--hi); margin-top: 6px; }
-.now.passing { background: #1F3B2C; }
+.now.passing { background: color-mix(in srgb, var(--between) 16%, var(--card)); }
 .now.timed { position: relative; min-height: 214px; padding-right: 420px; }
-.now.passing .status { color: #8EF0B0; }
+.now.passing .status { color: var(--between); }
 /* The countdown: infobar.lua draws the minutes and seconds above the words (top right). */
 .now .cd { position: absolute; top: 26px; right: 40px; width: 380px; height: 158px;
            display: flex; align-items: flex-end; justify-content: flex-end;
-           font-size: 28px; font-weight: 500; color: #8EF0B0; opacity: .85; text-align: right; }
+           font-size: 28px; font-weight: 500; color: var(--between); opacity: .85; text-align: right; }
 .focus, .tl { min-height: 0; display: flex; flex-direction: column; }
 .focus.slide { padding: 0; position: relative; }
 .focus.slide .bg { position: absolute; inset: -60px; background-size: cover;
@@ -1234,6 +1242,8 @@ def common_args(p):
     p.add_argument("--thumbs", default="/run/av-display/slide-thumbs")
     p.add_argument("--between-title", default="Head to class",
                    help="the heading between classes (with a countdown to the next bell)")
+    p.add_argument("--between-colour", default="",
+                   help="#RRGGBB for the box between classes and the countdown (empty = the highlight colour)")
     p.add_argument("--countdown", default="yes", choices=["yes", "no"],
                    help="count down to the next bell between classes (and before the first)")
     p.add_argument("--hurry-seconds", type=int, default=60,
@@ -1295,8 +1305,10 @@ def main(argv=None):
             f"[{i['head']}]" if "head" in i else f"{i['when']} {i['title']}" for i in view["timeline"]))
         return 0 if not missing else 1
 
+    palette = theme_colours(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS},
+                            deco[1] if args.holiday_colours == "yes" else None, args.between_colour)
     colours = theme_css(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS},
-                        deco[1] if args.holiday_colours == "yes" else None)
+                        deco[1] if args.holiday_colours == "yes" else None, args.between_colour)
     page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo), colours,
                   args.scroll == "yes",
                   slide_data(pick_slide(args.slides, now), args.thumbs) if not view["focus"] else "")
@@ -1317,11 +1329,12 @@ def main(argv=None):
             f.write((f"{deco[0]} {deco[1]}" if deco[0] else "none") + "\n")
         os.chmod(args.occasion_file + ".tmp", 0o644)
         os.replace(args.occasion_file + ".tmp", args.occasion_file)
-    if args.countdown_file:   # "SECONDS-SINCE-1970 HURRY-SECONDS": when the next bell rings
+    if args.countdown_file:   # "SECONDS-SINCE-1970 HURRY-SECONDS RRGGBB": when the next bell rings
         line = ""
         if view["countdown"]:
             bell = dt.datetime.combine(now.date(), dt.time(view["countdown"][0] // 60, view["countdown"][0] % 60))
-            line = "%d %d\n" % (round(time.time() + (bell - now).total_seconds()), args.hurry_seconds)
+            line = "%d %d %s\n" % (round(time.time() + (bell - now).total_seconds()), args.hurry_seconds,
+                                    palette["between"].lstrip("#").upper())
         with open(args.countdown_file + ".tmp", "w") as f:
             f.write(line)
         os.chmod(args.countdown_file + ".tmp", 0o644)

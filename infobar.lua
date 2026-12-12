@@ -833,13 +833,14 @@ end
 
 -- ---------------------------------------------------------------- countdown to the bell
 -- Between classes, dashboard.py writes "SECONDS-SINCE-1970 HURRY-SECONDS" to countdown_file;
--- the minutes and seconds left are drawn in the top right of the dashboard's first box, and
+-- (and its colour, RRGGBB); the minutes and seconds left are drawn in the top right of the dashboard's first box, and
 -- flash red for the last HURRY-SECONDS.
 
 local countdown_overlay = mp.create_osd_overlay("ass-events")
 countdown_overlay.z = 4
 local countdown_timer = nil
 local bell_at, hurry, bell_read = nil, 60, -1
+local bell_colour = "&HB0F08E&"   -- (the dashboard's colour for it comes with the time)
 
 local function countdown_frame()
     local now = mp.get_time()
@@ -848,8 +849,11 @@ local function countdown_frame()
         local f = opts.countdown_file ~= "" and io.open(opts.countdown_file, "r")
         local line = f and (f:read("*l") or "") or ""
         if f then f:close() end
-        local a, b = line:match("^(%d+)%s+(%d+)")
+        local a, b, c = line:match("^(%d+)%s+(%d+)%s*(%x*)")
         bell_at, hurry = tonumber(a), tonumber(b) or 60
+        if c and #c == 6 then   -- RRGGBB -> ASS's &HBBGGRR&
+            bell_colour = "&H" .. c:sub(5, 6) .. c:sub(3, 4) .. c:sub(1, 2) .. "&"
+        end
     end
     local left = bell_at and (bell_at - os.time()) or -1
     if showing ~= "clock" or left < 0 or left > 3600 then
@@ -860,7 +864,7 @@ local function countdown_frame()
     local width = canvas_width()
     local k = math.min(width / 1920, 1)
     local ox, oy = (width - 1920 * k) / 2, (1080 - 1080 * k) / 2
-    local colour, alpha = "&HB0F08E&", "&H00&"     -- the box's green
+    local colour, alpha = bell_colour, "&H00&"     -- the box's colour
     if left <= hurry then                         -- about to be late: red, flashing
         colour = "&H5A5AFF&"
         local frac = select(2, math.modf(mp.get_time()))

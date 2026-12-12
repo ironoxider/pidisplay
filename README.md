@@ -187,7 +187,8 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
 - **Now:** the current period and when the next one starts.
 - **During a period:** the music lessons (and clubs) in that period.
 - **Between classes:** "Head to class" (`DASHBOARD_BETWEEN_TITLE`) and a live countdown to the next
-  bell, which turns red and flashes for the last minute (`DASHBOARD_HURRY_SECONDS`), plus the next
+  bell, which turns red and flashes for the last minute (`DASHBOARD_HURRY_SECONDS`), in the theme's highlight colour or your own
+  (`DASHBOARD_BETWEEN_COLOUR`), plus the next
   period's lessons. The countdown also runs in the last 10 minutes before the first bell. Turn it
   off with `DASHBOARD_COUNTDOWN=no` (the box then just says when the next period starts). The slideshow pauses, so only the dashboard is shown until the bell
   (`DASHBOARD_BETWEEN_PERIODS`).
@@ -513,6 +514,7 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_EVERY` | `4` | Show the dashboard after every this many photos/videos |
 | `DASHBOARD_BETWEEN_PERIODS` | `yes` | Only the dashboard between classes |
 | `DASHBOARD_BETWEEN_TITLE` | `Head to class` | The heading between classes, next to the countdown to the bell |
+| `DASHBOARD_BETWEEN_COLOUR` | (empty) | The "Head to class" box and countdown colour, like `#8EF0B0`; empty = match the theme's highlight colour |
 | `DASHBOARD_COUNTDOWN` | `yes` | Count down to the bell between classes and before the first (no = just the time) |
 | `DASHBOARD_HURRY_SECONDS` | `60` | The countdown turns red and flashes for this many seconds before the bell (0 = never) |
 | `DASHBOARD_NAMES` | `initial` | Students as `initial` (Maya R.), `first` (Maya) or `full` |
