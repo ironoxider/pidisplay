@@ -32,8 +32,8 @@ import dashboard  # noqa: E402  (the colours, the logo)
 WIKIPEDIA = "https://en.wikipedia.org/api/rest_v1/feed/onthisday/{feed}/{m:02d}/{d:02d}"
 FEEDS = ("selected", "events")
 USER_AGENT = "AV-Display/1.0 (school lobby display; https://github.com/ironoxider/pidisplay)"
-SHOW = 8             # entries on the slide
-FROM_WIKIPEDIA = 4   # of which (at most) this many from Wikipedia
+SHOW = 10            # entries on the slide
+FROM_WIKIPEDIA = 5   # of which (at most) this many from Wikipedia
 
 # Never shown, from Wikipedia. Words are matched at the start of a word ("sex" also
 # catches "sexual", "sexually"), in the entry and in the titles of the pages it links to.
@@ -64,6 +64,60 @@ _TOLL = re.compile(
     r"(?i)(?:,|;|\s-|\s–|\s—)\s*(?:killing|kills|leaving|causing|resulting in|with the loss of|"
     r"claiming|taking)\b[^.;]*?\b(?:dead|deaths?|killed|lives|life|people|passengers|crew|"
     r"miners|workers|soldiers|sailors|residents|men|women|children|hands|aboard|board|casualt\w*|fatalit\w*|injur\w*|wounded)\b[^.;]*")
+
+# Words that end in a full stop without ending the sentence.
+_ABBR = {"st", "mt", "ft", "dr", "mr", "mrs", "ms", "jr", "sr", "gen", "col", "lt", "capt",
+         "gov", "sen", "rep", "no", "vs", "co", "inc", "ltd", "ca", "approx", "u.s", "u.k", "d.c"}
+# A clause at the end that only explains ("..., providing information on ...").
+_TAIL = re.compile(r"(?:,|\s[–—-])\s+(?:[a-z]+ly\s+)?(?:[a-z]+ing|which|who|whose|where|while|after|following|"
+                   r"thereby|as part of|in what|at the time)\b")
+_KEEP = re.compile(r"(?i)\b(first|youngest|oldest|largest|biggest|smallest|fastest|longest|"
+                   r"tallest|highest|record|only)\b")
+SHORT = 130   # characters: longer entries lose their explanations
+# Words and phrases that can go without changing the story.
+_FILLER = [
+    (r"\b(?:successfully|officially|undisputed|controversial|effectively) ", ""),
+    (r" (?:in|at) an? (?:tournament|ceremony|match|game|race|competition|event|meeting) "
+     r"(?:held )?in [^,.;]*", ""),
+    (r", (?:beating|defeating) [^,.;]*? to become ", " to become "),
+    (r" to come from ", " from "),
+]
+
+def shorten(text, year=None):
+    """Just the key point: the first sentence, no brackets, and (when it's long) no clause
+    at the end that only explains, unless that's where the fun is ("..., the youngest ever")."""
+    text = re.sub(r"\s*\([^()]*\)|\s*\[[^\]]*\]", "", text)
+    for m in re.finditer(r"[.!?](?=\s+[\"“A-Z])", text):
+        word = re.search(r"(\S*)$", text[:m.start()]).group(1).lower()
+        if word in _ABBR or re.fullmatch(r"[a-z]", word):   # "St. John's", "John F. Kennedy"
+            continue
+        text = text[:m.end()]
+        break
+    if len(text) > SHORT:
+        text = re.sub(r";.*$", ".", text)
+    if year is not None:   # "wins the 2021 Grand Prix" under a big 2021
+        text = re.sub(r"\b(the|a|an) %s " % re.escape(str(year)), r"\1 ", text)
+    if len(text) > SHORT:
+        for pattern, by in _FILLER:
+            text = re.sub(pattern, by, text)
+    if len(text) > SHORT:   # "The Delhi Durbar, a mass assembly at ..., was held."
+        text = re.sub(r", (?:a|an) [^,.;]{20,}?,(?= (?:was|were|is|are|has|had|opens|opened)\b)", "",
+                      text, count=1)
+    while len(text) > SHORT:
+        tails = [m for m in _TAIL.finditer(text) if m.start() >= 45]
+        if not tails:
+            break
+        cut = tails[-1] if len(text[:tails[-1].start()]) > SHORT * 0.6 else tails[0]
+        if _KEEP.search(text[cut.start():]) and not _KEEP.search(text[:cut.start()]):
+            if cut is tails[0]:
+                break
+            cut = tails[0]
+            if _KEEP.search(text[cut.start():]):
+                break
+        text = text[:cut.start()].rstrip(" ,") + "."
+    text = re.sub(r"\s+([.,;:])", r"\1", text).strip()
+    return re.sub(r"[.,;:]*$", "", text) + ("." if not text.endswith(("!", "?")) else "")
+
 
 def trim(text):
     """The entry without its location notes ("(pictured)") and death toll."""
@@ -119,7 +173,7 @@ def whimsy(item):
         (p.get("description") or "") for p in item.get("pages", [])[:2])
     return min(3, len(set(m.lower() for m in _FUN.findall(text)))) \
         - 2 * len(set(m.lower() for m in _SERIOUS.findall(text))) \
-        - (len(trim(item.get("text", ""))) > 190)   # too long for its card
+        - 2 * (len(shorten(trim(item.get("text", "")), item.get("year"))) > 135)   # too long to read in passing
 
 
 def read_csv(path, month, day):
@@ -246,17 +300,17 @@ header { height: 128px; display: flex; align-items: center; padding: 0 56px;
 header .logo { height: 88px; max-width: 260px; object-fit: contain; margin-right: 28px; }
 header .title { font-family: "Alike", Georgia, serif; font-size: 56px; }
 header .date { font-size: 34px; font-weight: 500; margin-left: auto; opacity: .85; }
-main { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 22px 26px;
-       padding: 34px 40px 46px; height: 952px; }
+main { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 18px 26px;
+       padding: 28px 40px 44px; height: 952px; }
 main.one { grid-template-columns: 1fr; }
-.card { background: var(--card); border-radius: 20px; padding: 22px 30px; overflow: hidden;
+.card { background: var(--card); border-radius: 20px; padding: 14px 30px; overflow: hidden;
         display: flex; gap: 28px; align-items: center; min-height: 0; }
 .when { flex: none; width: 150px; text-align: center; }
-.year { font-family: "Alike", Georgia, serif; font-size: 54px; color: var(--hi); line-height: 1; }
-.ago { font-size: 20px; font-weight: 500; color: var(--muted); margin-top: 8px; }
-.text { flex: 1; font-size: 29px; line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 4;
+.year { font-family: "Alike", Georgia, serif; font-size: 50px; color: var(--hi); line-height: 1; }
+.ago { font-size: 19px; font-weight: 500; color: var(--muted); margin-top: 6px; }
+.text { flex: 1; font-size: 28px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3;
         -webkit-box-orient: vertical; overflow: hidden; }
-.pic { flex: none; width: 150px; height: 150px; border-radius: 14px; object-fit: cover; }
+.pic { flex: none; width: 128px; height: 128px; border-radius: 14px; object-fit: cover; }
 .fools { color: var(--hi); font-weight: 600; margin-right: 18px; }
 footer.fools { font-size: 24px; bottom: 8px; opacity: 1; margin: 0; }
 footer { position: absolute; bottom: 12px; right: 44px; font-size: 17px; color: var(--faint); }
@@ -335,7 +389,7 @@ def main(argv=None):
         if why:
             dropped.append((why, item))
         elif item.get("text") and item.get("year") is not None:
-            text = trim(item["text"])
+            text = shorten(trim(item["text"]), item["year"])
             wiki.append({"year": item["year"], "text": text, "kind": "wikipedia",
                          "source": "wikipedia", "raw": item, "score": whimsy(item)})
     entries = choose(school, wiki, today)

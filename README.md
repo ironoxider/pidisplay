@@ -426,7 +426,7 @@ settings), at least for that calendar's owner. The Pi's clock and time zone must
 
 ## This Day in History (Pi 3 B+, 4, 5)
 
-A slide with eight things that happened on today's date, shown once each time round the
+A slide with ten things that happened on today's date, shown once each time round the
 slideshow (halfway through). It uses the dashboard's colours, and on holidays its theme too:
 the same lights and falling snow, hearts, leaves and so on. It works with or without the
 dashboard. Turn it off with **Show the "This Day in History" slide** on the settings page
@@ -442,11 +442,13 @@ The entries come from two places:
   in (they're history), but without the gruesome details: a death toll at the end of an entry
   ("..., killing all 256 people on board") is cut off, and an entry that can't lose it is skipped.
   The lighter entries come first (inventions, firsts, space, sport, music, animals, records),
-  then plain history, with wars, politics and disasters last. Turn this off with **Add entries from Wikipedia** (`THISDAY_WIKIPEDIA=no`)
+  then plain history, with wars, politics and disasters last. Long entries are cut to the key
+  point (the first sentence, without the explanations at the end), since nobody reads a
+  paragraph while walking past. Turn this off with **Add entries from Wikipedia** (`THISDAY_WIKIPEDIA=no`)
   to show only the school's list.
 
 **On April 1** the slide shows made-up, silly entries instead ("Someone accidentally prints out the
-whole Internet. It fills 14 school buses."), 8 of the 16 `aprilfools` rows in `thisday.csv`, a different
+whole Internet. It fills 14 school buses."), 10 of the 16 `aprilfools` rows in `thisday.csv`, a different
 mix each year. "April Fools' Day!" is shown next to the date and the footer says none of it
 happened. Turn this off with **April Fools' Day entries** (`THISDAY_APRIL_FOOLS=no`).
 
