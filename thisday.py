@@ -243,7 +243,8 @@ def main(argv=None):
         if why:
             dropped.append((why, item))
         elif item.get("text") and item.get("year") is not None:
-            wiki.append({"year": item["year"], "text": item["text"], "kind": "wikipedia",
+            text = re.sub(r"\s*\((?:pictured|shown|left|right|center|centre|top|bottom)[^)]*\)", "", item["text"])
+            wiki.append({"year": item["year"], "text": text, "kind": "wikipedia",
                          "source": "wikipedia", "raw": item})
     entries = choose(school, wiki, today)
 
