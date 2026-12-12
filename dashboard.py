@@ -584,6 +584,9 @@ def period_of(row, bells):
     return None
 
 
+MORNING_COUNTDOWN = 10   # before school: the countdown to the first bell starts this many minutes ahead
+
+
 def day_state(bells, now_min):
     """-> (state, current bell, next bell). state: before, period, passing, after."""
     if now_min < bells[0]["start"]:
@@ -669,7 +672,8 @@ def upcoming(rows, bells, today, now_min, days):
     return "Coming up", entries + later
 
 
-def plan(rows, now, name_style, between_periods, upcoming_days=0, between_title="Head to class"):
+def plan(rows, now, name_style, between_periods, upcoming_days=0, between_title="Head to class",
+         countdown=True):
     """Decide everything the dashboard shows at this moment."""
     today, now_min = now.date(), now.hour * 60 + now.minute
     bells = bell_schedule(rows["bells"])
@@ -720,6 +724,8 @@ def plan(rows, now, name_style, between_periods, upcoming_days=0, between_title=
     if state == "before":
         view["status"] = "Good morning"
         view["status_sub"] = f"{period_label(nxt['name'])} starts at {fmt_time(nxt['start'])}"
+        if nxt["start"] - now_min <= MORNING_COUNTDOWN:   # the last minutes before the first bell
+            view["countdown"] = (nxt["start"], period_label(nxt["name"]))
         view["focus"] = whole_day(today)
     elif state in ("period", "passing"):
         if state == "period":
@@ -747,6 +753,8 @@ def plan(rows, now, name_style, between_periods, upcoming_days=0, between_title=
             view["timeline_title"] = f"Coming up {tomorrow.strftime('%A')}"
             view["timeline"] = timeline(rows, bells, tomorrow)
         view["focus"] = after_school(today, now_min) or whole_day(tomorrow, f" {tomorrow.strftime('%a')}")
+    if not countdown:
+        view["countdown"] = None
     return view
 
 
@@ -876,7 +884,8 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
                color: var(--text); }
 .now .sub { font-size: 38px; color: var(--muted); }
 .now .next { width: 100%; font-size: 32px; color: var(--hi); margin-top: 6px; }
-.now.passing { background: #1F3B2C; position: relative; min-height: 214px; padding-right: 420px; }
+.now.passing { background: #1F3B2C; }
+.now.timed { position: relative; min-height: 214px; padding-right: 420px; }
 .now.passing .status { color: #8EF0B0; }
 /* The countdown: infobar.lua draws the minutes and seconds above the words (top right). */
 .now .cd { position: absolute; top: 26px; right: 40px; width: 380px; height: 158px;
@@ -1175,7 +1184,7 @@ def logo_data(path):
 
 def render(view, weather, title, now, logo="", colours="", scroll=False, slide=""):
     date = f"{now.strftime('%A, %B')} {now.day}"
-    now_cls = "card now passing" if view.get("between") else "card now"
+    now_cls = "card now" + (" passing" if view.get("between") else "") + (" timed" if view.get("countdown") else "")
     nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
     if view.get("countdown"):
         nxt += f'<div class="cd">until {e(view["countdown"][1])}</div>'
@@ -1225,6 +1234,8 @@ def common_args(p):
     p.add_argument("--thumbs", default="/run/av-display/slide-thumbs")
     p.add_argument("--between-title", default="Head to class",
                    help="the heading between classes (with a countdown to the next bell)")
+    p.add_argument("--countdown", default="yes", choices=["yes", "no"],
+                   help="count down to the next bell between classes (and before the first)")
     p.add_argument("--hurry-seconds", type=int, default=60,
                    help="the countdown flashes for this many seconds before the bell")
     p.add_argument("--now", help="pretend it is this time, e.g. '2026-12-09 10:52' (testing)")
@@ -1265,7 +1276,7 @@ def main(argv=None):
                           force=(args.cmd == "check"), log=log)
     rows = read_rows(cache)
     view = plan(rows, now, args.names, args.between_periods == "yes", args.upcoming_days,
-                args.between_title)
+                args.between_title, args.countdown == "yes")
     deco = decoration(rows, now, args.decorations, args.break_fireworks == "yes", args.seasons == "yes",
                       args.event_themes)
 

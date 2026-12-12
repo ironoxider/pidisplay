@@ -74,6 +74,7 @@ GOOGLE_KEY_FILE=/etc/av-display-google.json
 DASHBOARD_EVERY=4
 DASHBOARD_BETWEEN_PERIODS=yes
 DASHBOARD_BETWEEN_TITLE="Head to class"
+DASHBOARD_COUNTDOWN=yes
 DASHBOARD_HURRY_SECONDS=60
 DASHBOARD_NAMES=initial
 DASHBOARD_FETCH_MINUTES=5
@@ -359,7 +360,7 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
                --highlight "$DASHBOARD_HIGHLIGHT"
                --between-periods "$DASHBOARD_BETWEEN_PERIODS" --between-title "$DASHBOARD_BETWEEN_TITLE"
-               --hurry-seconds "${DASHBOARD_HURRY_SECONDS:-60}"
+               --countdown "${DASHBOARD_COUNTDOWN:-yes}" --hurry-seconds "${DASHBOARD_HURRY_SECONDS:-60}"
                --decorations "$DASHBOARD_DECORATIONS" --break-fireworks "$DASHBOARD_BREAK_FIREWORKS"
                --seasons "$DASHBOARD_SEASONS" --holiday-colours "$DASHBOARD_HOLIDAY_COLOURS"
                --event-themes "$DASHBOARD_EVENT_THEMES"

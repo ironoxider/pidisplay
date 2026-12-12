@@ -99,6 +99,8 @@ SETTINGS = [
         ("DASHBOARD_BETWEEN_PERIODS", "Only the dashboard between classes", "yesno", ""),
         ("DASHBOARD_BETWEEN_TITLE", "Heading between classes", "text",
          "Shown between classes, next to a countdown to the next bell. E.g. Head to class, On your way, Next class soon."),
+        ("DASHBOARD_COUNTDOWN", "Countdown to the bell", "yesno",
+         "Between classes, and in the last 10 minutes before the first bell. no = only \u201c3rd Period starts at 10:45 AM\u201d."),
         ("DASHBOARD_HURRY_SECONDS", "Countdown flashes for the last (seconds)", "int",
          "The countdown turns red and flashes when students are about to be late. 0 = never."),
         ("DASHBOARD_NAMES", "Student names", ["initial", "first", "full"], "initial = Maya R., first = Maya, full = Maya Rodriguez"),
