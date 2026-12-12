@@ -73,9 +73,9 @@ SETTINGS = [
     ("Dashboard", [
         ("DASHBOARD", "Show the dashboard slide", "yesno", "Pi 3 B+, 4 or 5 on the current OS."),
         ("DASHBOARD_TITLE", "Title", "text", "Shown at the top of the dashboard. The logo is uploaded further down."),
-        ("DASHBOARD_DECORATIONS", "Decorations", ["auto", "winter", "valentine", "science", "stpatrick", "piday", "spring", "fireworks", "history", "autumn", "none", "lights", "snow"],
+        ("DASHBOARD_DECORATIONS", "Decorations", ["auto", "winter", "valentine", "science", "stpatrick", "piday", "aprilfools", "spring", "fireworks", "history", "autumn", "none", "lights", "snow"],
          "auto = by the date: winter (lights and snow) 1 Dec - 6 Jan, valentine (hearts) 7 - 14 Feb, "
-         "stpatrick (shamrocks) 10 - 17 Mar, piday 14 Mar, spring (flowers and butterflies) 20 Mar - 15 Jun, "
+         "stpatrick (shamrocks) 10 - 17 Mar, piday 14 Mar, aprilfools (ducks and the pop-in picture) 1 Apr, spring (flowers and butterflies) 20 Mar - 15 Jun, "
          "fireworks 1 - 4 Jul, history (constitution) 17 Sep, autumn (maple leaves) 22 Sep - 30 Nov, "
          "and on the days of the events below. Pick one to show it now. "
          "lights / snow = winter lights or snow alone."),
@@ -88,6 +88,12 @@ SETTINGS = [
          "history day=history, science fair=science, pi day=piday. Separate them with commas."),
         ("DASHBOARD_HOLIDAY_COLOURS", "Theme colours", "yesno",
          "The decorations also change the header and highlight colours. The colour settings below still win."),
+        ("DASHBOARD_DUCKS", "April Fools': ducks", "yesno",
+         "Ducks fly across the dashboard on 1 April (or whenever Decorations is aprilfools)."),
+        ("DASHBOARD_PEEK", "April Fools': pop-in picture", "yesno",
+         "Now and then the picture uploaded further down pops up from the bottom corner with a caption."),
+        ("DASHBOARD_PEEK_CAPTION", "Pop-in caption", "text", "A word or two, e.g. Woof! or Surprise!"),
+        ("DASHBOARD_PEEK_MINUTES", "Pop-in about every (minutes)", "int", ""),
         ("DASHBOARD_SHEETS", "Google Sheets", "lines", "One link per line. Tabs: Bells, Lessons, Clubs, Sports, Events."),
         ("DASHBOARD_CALENDARS", "Google Calendars", "lines", "One Calendar ID per line. Put sports: in front of a calendar of games."),
         ("DASHBOARD_EVERY", "Show it after every (slides)", "int", ""),
@@ -318,6 +324,9 @@ def save_key(path, text):
 LOGO_KINDS = [(b"\x89PNG", "png"), (b"\xff\xd8", "jpeg"), (b"GIF8", "gif")]
 
 
+PEEK_PICTURE = os.path.join(STATE_DIR, "peek-picture")   # April Fools': the picture that pops in
+
+
 def logo_path(values):
     return values.get("DASHBOARD_LOGO") or os.path.join(STATE_DIR, "logo.png")
 
@@ -518,6 +527,25 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
         ('<form method="post" action="/logo-delete" style="margin:0"><input type=hidden name=csrf value="%s">'
          '<button class="quiet">Remove logo</button></form>' % csrf) if has_logo else "",
         json.dumps(csrf))
+    has_peek = os.path.isfile(PEEK_PICTURE)
+    body += ('<div class="card"><h2>April Fools\' pop-in picture</h2>%s'
+             '<p class="help">On 1 April (or whenever Decorations is aprilfools), this picture pops up from the '
+             'bottom right corner every few minutes with its caption, then drops back. A pet, a mascot, '
+             'a teacher who agreed to it... A photo from a phone is fine.</p>'
+             '<div class="actions"><label class="button quiet" style="background:#e6ebf1;color:inherit">'
+             'Choose a picture<input type=file id=peekfile accept="image/png,image/jpeg,image/gif,image/webp" hidden></label>'
+             '%s<span class="help" id=peekmsg></span></div>'
+             '<script>document.getElementById("peekfile").onchange=function(e){var f=e.target.files[0];if(!f)return;'
+             'var m=document.getElementById("peekmsg");m.textContent="Uploading...";var x=new XMLHttpRequest();'
+             'x.open("POST","/peek");x.setRequestHeader("X-CSRF",%s);x.onloadend=function(){'
+             'if(x.status===200)location.reload();else m.textContent=x.responseText||"Upload failed"};x.send(f)};</script>'
+             '</div>') % (
+        ('<p><img src="/peek.png?%d" alt="Current pop-in picture" style="max-height:160px;max-width:260px;'
+         'border-radius:10px"></p>' % int(os.path.getmtime(PEEK_PICTURE))) if has_peek else
+        '<p>No picture yet (the ducks still fly).</p>',
+        ('<form method="post" action="/peek-delete" style="margin:0"><input type=hidden name=csrf value="%s">'
+         '<button class="quiet">Remove picture</button></form>' % csrf) if has_peek else "",
+        json.dumps(csrf))
     email = key_email(key_file(values))
     body += ('<div class="card"><h2>Google key (for the dashboard)</h2>'
              '<p>%s</p>'
@@ -702,6 +730,12 @@ class Handler(BaseHTTPRequestHandler):
                 if kind:
                     return self.send(data, ctype="image/" + kind,
                                      headers=[("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")])
+        if path == "/peek.png" and os.path.isfile(PEEK_PICTURE):
+            with open(PEEK_PICTURE, "rb") as f:
+                data = f.read()
+            kind = logo_kind(data)
+            if kind and kind != "svg+xml":
+                return self.send(data, ctype="image/" + kind)
         if path == "/preview.png" and os.path.exists(PREVIEW):
             with open(PREVIEW, "rb") as f:
                 return self.send(f.read(), ctype="image/png")
@@ -721,6 +755,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.upload(url)
         if path == "/logo":
             return self.upload_logo()
+        if path == "/peek":
+            return self.upload_peek()
         form = self.form()
         if form is None:
             return self.send(b"Too large", 413, ctype="text/plain")
@@ -766,6 +802,10 @@ class Handler(BaseHTTPRequestHandler):
             restart_slideshow()
             names = ", ".join(ALL[k][0] for k in changes)
             return self.send(settings_page(read_settings(), csrf, "Saved (%s). The slideshow is restarting." % names))
+        if path == "/peek-delete":
+            if os.path.isfile(PEEK_PICTURE):
+                os.remove(PEEK_PICTURE)
+            return self.send(settings_page(values, csrf, "Pop-in picture removed."))
         if path == "/logo-delete":
             logo = logo_path(values)
             if os.path.isfile(logo):
@@ -855,6 +895,15 @@ Handler.upload = upload
 
 def upload_logo(self):
     """POST /logo with the picture as the body."""
+    return upload_picture(self, logo_path(read_settings()), "The logo", 3, svg=True)
+
+
+def upload_peek(self):
+    """POST /peek: the April Fools' pop-in picture (a phone photo is fine)."""
+    return upload_picture(self, PEEK_PICTURE, "The picture", 15, svg=False)
+
+
+def upload_picture(self, path, what, megabytes, svg):
     def fail(status, text):
         self.close_connection = True
         return self.send(text, status, ctype="text/plain; charset=utf-8")
@@ -865,12 +914,12 @@ def upload_logo(self):
         length = int(self.headers.get("Content-Length") or -1)
     except ValueError:
         length = -1
-    if length < 0 or length > 3 * 1024 * 1024:
-        return fail(413, "The logo must be smaller than 3 MB.")
+    if length < 0 or length > megabytes * 1024 * 1024:
+        return fail(413, "%s must be smaller than %d MB." % (what, megabytes))
     data = self.rfile.read(length)
-    if len(data) != length or not logo_kind(data):
-        return fail(400, "That isn't a PNG, JPEG, GIF, WebP or SVG picture.")
-    path = logo_path(read_settings())
+    kind = logo_kind(data) if len(data) == length else None
+    if not kind or (kind == "svg+xml" and not svg):
+        return fail(400, "That isn't a PNG, JPEG, GIF or WebP picture%s." % (" (or SVG)" if svg else ""))
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "wb") as f:
@@ -881,6 +930,7 @@ def upload_logo(self):
 
 
 Handler.upload_logo = upload_logo
+Handler.upload_peek = upload_peek
 
 
 def main():

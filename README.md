@@ -230,6 +230,7 @@ scrolls, the snow falls behind the boxes.)
   | `science` | cyan, lime and magenta | rising bubbles and a few atoms | the day of the Science Fair |
   | `stpatrick` | green, gold and white | drifting shamrocks | 10 - 17 March |
   | `piday` | crust, cream, cherry and blueberry | pies, slices and the symbol π | 14 March (Pi Day) |
+  | `aprilfools` | | ducks, and a picture that pops in (see below) | 1 April |
   | `spring` | a garland of flowers | a few monarch butterflies | 20 March - 15 June |
   | `fireworks` | red, white and blue | a few small fireworks (one or two at a time) | 1 - 4 July, and the last school day before a break |
   | `history` | red, white and blue bunting | stars and quill pens (a constitution theme) | 17 September (Constitution Day) and History Day |
@@ -250,6 +251,20 @@ scrolls, the snow falls behind the boxes.)
   `DASHBOARD_BREAK_FIREWORKS=no`. Spring and autumn last for weeks; with
   `DASHBOARD_SEASONS=no`, `auto` shows only the holidays. `lights` and `snow` show the winter lights or the snow alone:
   on a Pi 3, if videos start to stutter, use `lights`.
+
+### April Fools' Day
+
+On April 1 (`aprilfools` in the table above, or pick it under **Decorations** to see it now):
+
+- **Ducks** fly across the dashboard and the This Day in History slide, flapping and bobbing.
+  Turn them off with **April Fools': ducks** (`DASHBOARD_DUCKS=no`).
+- **A pop-in picture:** every few minutes (`DASHBOARD_PEEK_MINUTES`, 5) a picture slides up from the
+  bottom right corner with a caption (`DASHBOARD_PEEK_CAPTION`, "Surprise!"), stays for a moment
+  and drops back. Upload the picture under **April Fools' pop-in picture** on the settings page
+  (a pet, a mascot, a good sport on the staff). Turn it off with **April Fools': pop-in picture**
+  (`DASHBOARD_PEEK=no`).
+
+With both off, April 1 gets the usual spring decorations.
 
 ### Colours
 
@@ -511,6 +526,10 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_SEASONS` | `yes` | With `auto`: spring and autumn decorations too (`no` = only the holidays) |
 | `DASHBOARD_EVENT_THEMES` | `history day=history, ...` | With `auto`: events that bring a theme for their day |
 | `DASHBOARD_HOLIDAY_COLOURS` | `yes` | The theme also changes the header and highlight colours |
+| `DASHBOARD_DUCKS` | `yes` | April Fools' Day: ducks fly across |
+| `DASHBOARD_PEEK` | `yes` | April Fools' Day: the uploaded picture pops up from the corner now and then |
+| `DASHBOARD_PEEK_CAPTION` | `Surprise!` | The words next to that picture |
+| `DASHBOARD_PEEK_MINUTES` | `5` | About how often it pops up |
 | `DASHBOARD_THEME` | `hudson` | Colours: `hudson` (red, gold, black) or `navy` (blue) |
 | `DASHBOARD_BACKGROUND`, `_HEADER`, `_CARDS`, `_TEXT`, `_HIGHLIGHT` | *(empty)* | A colour like `#9E1B2C` for that part instead of the theme's |
 | `DASHBOARD_SHEETS` | *(empty)* | Google Sheet link(s) with the schedule; empty = clock and weather only |

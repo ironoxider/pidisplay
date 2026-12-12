@@ -61,6 +61,11 @@ DASHBOARD_DECORATIONS=auto
 DASHBOARD_BREAK_FIREWORKS=yes
 DASHBOARD_SEASONS=yes
 DASHBOARD_HOLIDAY_COLOURS=yes
+DASHBOARD_DUCKS=yes
+DASHBOARD_PEEK=yes
+DASHBOARD_PEEK_PICTURE=/var/lib/av-display/peek-picture   # uploaded on the settings page
+DASHBOARD_PEEK_CAPTION="Surprise!"
+DASHBOARD_PEEK_MINUTES=5
 DASHBOARD_EVENT_THEMES="history day=history, constitution day=history, science fair=science, pi day=piday"
 DASHBOARD_THEME=hudson
 DASHBOARD_BACKGROUND=
@@ -104,6 +109,7 @@ DASH_PNG=$DASH_DIR/dashboard.png
 DASH_MODE=$RUN_DIR/dashboard-mode
 DASH_STRIPS=$RUN_DIR/strips/strips.json   # long lists that scroll (in RAM): where they are
 DASH_OCCASION=$RUN_DIR/dashboard-occasion   # "break" on the last day before a break
+DASH_PEEK=$RUN_DIR/peek   # April Fools': the pop-in picture, ready for infobar.lua
 DASH_COUNTDOWN=$RUN_DIR/dashboard-countdown   # between classes: when the next bell rings
 DASH_SLIDES=$RUN_DIR/slides.list   # the slideshow's photos: one fills an empty lessons box
 THISDAY_HTML=$RUN_DIR/thisday.html
@@ -210,7 +216,7 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local bar=()
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ] || [ "$THISDAY" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-thisday=$THISDAY_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-countdown_file=$DASH_COUNTDOWN,avdisplay-screen_file=$SCREEN_FILE")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-thisday=$THISDAY_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-countdown_file=$DASH_COUNTDOWN,avdisplay-ducks=$DASHBOARD_DUCKS,avdisplay-peek=$DASHBOARD_PEEK,avdisplay-peek_file=$DASH_PEEK/peek.json,avdisplay-peek_minutes=$DASHBOARD_PEEK_MINUTES,avdisplay-screen_file=$SCREEN_FILE")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -355,6 +361,11 @@ weather_loop() {
 
 dashboard_args() {   # the settings dashboard.py needs, as arguments
     local src
+    # April Fools' Day: the ducks, the pop-in picture, or both (neither = the usual decorations)
+    APRIL_FOOLS=no
+    { [ "$DASHBOARD_DUCKS" = yes ] || [ "$DASHBOARD_PEEK" = yes ]; } && APRIL_FOOLS=yes
+    PEEK_PICTURE=
+    [ "$DASHBOARD_PEEK" = yes ] && PEEK_PICTURE=$DASHBOARD_PEEK_PICTURE
     DASH_ARGS=(--key "$GOOGLE_KEY_FILE" --cache "$STATE_DIR/dashboard-cache.json"
                --fetch-minutes "$DASHBOARD_FETCH_MINUTES" --weather "$RUN_DIR/weather.json"
                --title "$DASHBOARD_TITLE" --logo "$DASHBOARD_LOGO" --names "$DASHBOARD_NAMES"
@@ -366,7 +377,7 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --countdown "${DASHBOARD_COUNTDOWN:-yes}" --hurry-seconds "${DASHBOARD_HURRY_SECONDS:-60}"
                --decorations "$DASHBOARD_DECORATIONS" --break-fireworks "$DASHBOARD_BREAK_FIREWORKS"
                --seasons "$DASHBOARD_SEASONS" --holiday-colours "$DASHBOARD_HOLIDAY_COLOURS"
-               --event-themes "$DASHBOARD_EVENT_THEMES"
+               --event-themes "$DASHBOARD_EVENT_THEMES" --april-fools "$APRIL_FOOLS"
                --upcoming-days "${DASHBOARD_UPCOMING_DAYS:-7}" --thumbs "$RUN_DIR/slide-thumbs")
     [ "$DASHBOARD_EMPTY_SLIDE" = yes ] && DASH_ARGS+=(--slides "$DASH_SLIDES")
     # Long lists scroll (needs Pillow, to cut the picture up); otherwise they end in "+ N more".
@@ -386,7 +397,8 @@ dashboard_loop() {
     while true; do
         out=$(python3 -I "$LIB/dashboard.py" build "${DASH_ARGS[@]}" --scroll "$DASH_SCROLL" \
               --out "$DASH_HTML" --mode-file "$DASH_MODE" --occasion-file "$DASH_OCCASION" \
-              --countdown-file "$DASH_COUNTDOWN")
+              --countdown-file "$DASH_COUNTDOWN" --peek-picture "$PEEK_PICTURE" \
+              --peek-caption "$DASHBOARD_PEEK_CAPTION" --peek-dir "$DASH_PEEK" --screen-scale "$(screen_scale)")
         # Again when the page changed, or the screen turned out to be a different size.
         if [ "$out" = changed ] || [ ! -s "$DASH_PNG" ] ||
            { [ "$DASH_SCROLL" = yes ] && [ "$(screen_scale)" != "$DASH_SCALE" ]; }; then

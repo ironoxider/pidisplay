@@ -119,6 +119,12 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-hc.$$
         echo "Added the event themes and theme colours settings to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD_HOLIDAY_COLOURS=' /etc/av-display.conf && ! grep -q '^DASHBOARD_DUCKS=' /etc/av-display.conf; then
+        sed -n "/^# April Fools' Day (auto/,/^DASHBOARD_PEEK_MINUTES=/p" av-display.conf >/tmp/av-af.$$
+        sed -i '/^DASHBOARD_HOLIDAY_COLOURS=/r /tmp/av-af.'$$ /etc/av-display.conf
+        rm -f /tmp/av-af.$$
+        echo "Added the April Fools' Day decorations to /etc/av-display.conf"
+    fi
     if grep -q '^DASHBOARD_FETCH_MINUTES=' /etc/av-display.conf && ! grep -q '^DASHBOARD_SCROLL=' /etc/av-display.conf; then
         grep '^DASHBOARD_SCROLL=' av-display.conf >/tmp/av-scroll.$$
         sed -i '/^DASHBOARD_FETCH_MINUTES=/r /tmp/av-scroll.'$$ /etc/av-display.conf

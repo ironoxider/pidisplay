@@ -504,7 +504,7 @@ def occasion(rows, now):
 # ---------------------------------------------------------------- decorations
 # The dashboard's decoration theme (drawn live by infobar.lua) and its colours.
 DECORATIONS = ["winter", "valentine", "science", "stpatrick", "piday", "spring", "fireworks",
-               "history", "autumn"]
+               "history", "autumn", "aprilfools"]
 EVENT_THEMES = "history day=history, constitution day=history, science fair=science, pi day=piday"
 
 
@@ -541,7 +541,8 @@ def parse_event_themes(text):
     return out
 
 
-def decoration(rows, now, setting="auto", break_fireworks=True, seasons=True, event_themes=EVENT_THEMES):
+def decoration(rows, now, setting="auto", break_fireworks=True, seasons=True, event_themes=EVENT_THEMES,
+               april_fools=True):
     """-> (theme, colours): what infobar.lua draws, and whose lights and page colours to use.
     auto: an event today named in event_themes ("History Day"), then the last school day
     before a break (fireworks, with the season's lights), then the date."""
@@ -556,6 +557,8 @@ def decoration(rows, now, setting="auto", break_fireworks=True, seasons=True, ev
     here = season(today, seasons)
     if break_fireworks and occasion(rows, now) == "break":
         return "fireworks", here or "fireworks"
+    if april_fools and (today.month, today.day) == (4, 1):   # ducks, and a picture that pops in
+        return "aprilfools", "aprilfools"
     return here, here
 
 
@@ -1139,6 +1142,72 @@ def pick_slide(list_file, now):
     return photos[int(now.timestamp() // 60 // SLIDE_MINUTES) % len(photos)]
 
 
+def make_peek(picture, caption, folder, scale=1.0):
+    """April Fools': the picture that pops up from the bottom corner, ready for mpv (infobar.lua):
+    folder/peek.bgra (premultiplied BGRA pixels, rounded corners and a white edge) and
+    folder/peek.json (its size, the caption). Made again only when something changed; with no
+    picture, both are removed."""
+    info_path = os.path.join(folder, "peek.json")
+    try:
+        st = os.stat(picture) if picture else None
+    except OSError:
+        st = None
+    if st is None:
+        for name in ("peek.json", "peek.bgra"):
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass
+        return
+    key = f"{picture}|{st.st_size}|{st.st_mtime}|{scale:.3f}"
+    try:
+        with open(info_path, encoding="utf-8") as f:
+            old = json.load(f)
+        if old.get("key") == key:
+            if old.get("caption") != caption:   # only the words changed
+                old["caption"] = caption
+                with open(info_path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(old, f)
+                os.replace(info_path + ".tmp", info_path)
+            return
+    except (OSError, ValueError):
+        pass
+    try:
+        from PIL import Image, ImageChops, ImageDraw, ImageOps
+        img = ImageOps.exif_transpose(Image.open(picture)).convert("RGBA")
+    except Exception:
+        return
+    box_w, box_h = int(440 * scale), int(400 * scale)   # at most, on a 1080-line screen
+    img.thumbnail((box_w, box_h))
+    edge, radius = max(2, int(8 * scale)), int(30 * scale)
+    w, h = img.width + 2 * edge, img.height + 2 * edge
+    card = Image.new("RGBA", (w, h), (255, 255, 255, 255))
+    card.paste(img, (edge, edge), img)
+    big = Image.new("L", (w * 4, h * 4), 0)   # a smooth rounded mask (drawn large, then shrunk)
+    pen, W, H, R = ImageDraw.Draw(big), w * 4 - 1, h * 4 - 1, radius * 4
+    if hasattr(pen, "rounded_rectangle"):
+        pen.rounded_rectangle((0, 0, W, H), R, fill=255)
+    else:   # Pillow before 8.2
+        pen.rectangle((R, 0, W - R, H), fill=255)
+        pen.rectangle((0, R, W, H - R), fill=255)
+        for x, y in ((0, 0), (W - 2 * R, 0), (0, H - 2 * R), (W - 2 * R, H - 2 * R)):
+            pen.ellipse((x, y, x + 2 * R, y + 2 * R), fill=255)
+    mask = big.resize((w, h), Image.LANCZOS)
+    r, g, b, _ = card.split()
+    r, g, b = (ImageChops.multiply(c, mask) for c in (r, g, b))   # mpv wants premultiplied alpha
+    data = Image.merge("RGBA", (b, g, r, mask)).tobytes()          # (in B, G, R, A order)
+    os.makedirs(folder, exist_ok=True)
+    raw = os.path.join(folder, "peek.bgra")
+    with open(raw + ".tmp", "wb") as f:
+        f.write(data)
+    os.chmod(raw + ".tmp", 0o644)
+    os.replace(raw + ".tmp", raw)
+    with open(info_path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"file": raw, "w": w, "h": h, "stride": w * 4, "caption": caption, "key": key}, f)
+    os.chmod(info_path + ".tmp", 0o644)
+    os.replace(info_path + ".tmp", info_path)
+
+
 def slide_data(path, thumbs):
     """The photo as a small JPEG data: URL (made once, kept in THUMBS), or "" if it can't be read."""
     import base64, hashlib
@@ -1240,6 +1309,8 @@ def common_args(p):
     p.add_argument("--slides", default="", help="file listing the slideshow's photos: one fills "
                    "the lessons box when it has nothing to show")
     p.add_argument("--thumbs", default="/run/av-display/slide-thumbs")
+    p.add_argument("--april-fools", default="yes", choices=["yes", "no"],
+                   help="auto: the April Fools' theme (ducks, the pop-in picture) on 1 April")
     p.add_argument("--between-title", default="Head to class",
                    help="the heading between classes (with a countdown to the next bell)")
     p.add_argument("--between-colour", default="",
@@ -1260,6 +1331,10 @@ def main(argv=None):
     b.add_argument("--mode-file", required=True)
     b.add_argument("--occasion-file", default="",
                    help="gets the decoration theme and its lights (for infobar.lua), or \"none\"")
+    b.add_argument("--peek-picture", default="", help="April Fools': the picture that pops in")
+    b.add_argument("--peek-caption", default="Surprise!")
+    b.add_argument("--peek-dir", default="", help="where to put it, ready for infobar.lua")
+    b.add_argument("--screen-scale", type=float, default=1.0)
     b.add_argument("--countdown-file", default="",
                    help="gets the next bell's time between classes, for infobar.lua (else empty)")
     b.add_argument("--scroll", default="no", choices=["yes", "no"], help="long lists scroll (mpv)")
@@ -1288,7 +1363,7 @@ def main(argv=None):
     view = plan(rows, now, args.names, args.between_periods == "yes", args.upcoming_days,
                 args.between_title, args.countdown == "yes")
     deco = decoration(rows, now, args.decorations, args.break_fireworks == "yes", args.seasons == "yes",
-                      args.event_themes)
+                      args.event_themes, args.april_fools == "yes")
 
     if args.cmd == "check":
         for src, v in cache.get("sources", {}).items():
@@ -1329,6 +1404,8 @@ def main(argv=None):
             f.write((f"{deco[0]} {deco[1]}" if deco[0] else "none") + "\n")
         os.chmod(args.occasion_file + ".tmp", 0o644)
         os.replace(args.occasion_file + ".tmp", args.occasion_file)
+    if args.peek_dir:
+        make_peek(args.peek_picture, args.peek_caption, args.peek_dir, args.screen_scale)
     if args.countdown_file:   # "SECONDS-SINCE-1970 HURRY-SECONDS RRGGBB": when the next bell rings
         line = ""
         if view["countdown"]:

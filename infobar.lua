@@ -27,6 +27,10 @@ local opts = {
     logo = "",            -- the dashboard's logo: the top string of lights starts after it
     strips = "",          -- dashboard.py's strips.json: the lists that scroll
     countdown_file = "",  -- dashboard.py: when the next bell rings, between classes
+    ducks = "yes",        -- April Fools' theme: ducks flying across
+    peek = "yes",         -- April Fools' theme: a picture pops up from the bottom corner now and then
+    peek_file = "",       -- dashboard.py's peek.json: that picture (and its caption)
+    peek_minutes = 5,     -- about how often it pops up (while the dashboard is on screen)
     screen_file = "",     -- where to write the screen's size, so the dashboard is drawn to fit
     scroll_speed = 40,    -- pixels a second (at 1080 lines)
     scroll_pause = 4,     -- seconds at the top of the list each time round
@@ -134,6 +138,7 @@ local PARTS = {
     piday = { lights = "piday", fall = "pies" },
     history = { lights = "history", fall = "stars" },
     science = { lights = "science", fall = "bubbles" },
+    aprilfools = { fall = "ducks" },   -- (and the picture that pops in)
 }
 
 local function theme_file()   -- what dashboard.py chose: "THEME LIGHTS", "none", or nil
@@ -168,6 +173,8 @@ local function theme_now()   -- -> theme name, light colours (nil = no decoratio
     elseif (month == 3 and day >= 20) or month == 4 or month == 5 or (month == 6 and day <= 15) then
         season = opts.seasons == "yes" and "spring" or nil
     elseif month == 7 and day <= 4 then season = "fireworks"
+    elseif month == 4 and day == 1 and (opts.ducks == "yes" or opts.peek == "yes") then
+        season = "aprilfools"
     elseif month == 9 and day == 17 then season = "history"
     elseif (month == 9 and day >= 22) or month == 10 or month == 11 then
         season = opts.seasons == "yes" and "autumn" or nil
@@ -683,6 +690,70 @@ local function draw_atoms(out, width, now, dt)
     end
 end
 
+-- Ducks (April Fools'): flapping across the screen in wavy lines, now and then. Drawn facing
+-- right in a 100 x 100 box (CORNERS100 keeps the parts lined up), mirrored to fly left.
+local DUCK = {
+    tail = "m 16 52 l 2 40 l 4 52 l 2 62 l 18 60",
+    body = "m 12 56 b 12 44 26 40 42 40 b 60 40 72 46 72 56 b 72 66 58 72 42 72 b 26 72 12 66 12 56",
+    chest = "m 56 43 b 66 43 75 50 73 58 b 71 66 63 71 56 69 b 61 61 61 51 56 43",
+    head = "m 63 46 l 66 38 b 63 34 62 31 62 29 b 62 22 67 17 74 17 b 81 17 86 22 86 29 " ..
+           "b 86 36 81 41 76 42 l 75 47",
+    ring = "m 64 44 b 68 42 72 43 75 45 l 75 48 b 72 46 68 46 64 47",
+    beak = "m 84 26 l 97 28 b 99 30 98 33 95 33 l 84 32",
+    eye = "m 76 25 b 76 23 80 23 80 25 b 80 27 76 27 76 25",
+    wing = "m 26 52 b 28 34 28 20 32 6 b 44 18 56 36 58 52",
+}
+local DRAKE = { tail = "&H2A3440&", body = "&H8FA0AE&", chest = "&H1E3C7A&", head = "&H3A7A1C&",
+                ring = "&HFFFFFF&", beak = "&H36C0F2&", eye = "&H101010&", wing = "&H5E6E7E&" }
+local HEN = { tail = "&H2E4A6A&", body = "&H5A82A8&", chest = "&H4A729A&", head = "&H4A6E92&",
+              beak = "&H2A8AE8&", eye = "&H101010&", wing = "&H3E5E7E&" }
+local DUCK_ORDER = { "wing_back", "tail", "body", "chest", "head", "ring", "beak", "eye", "wing" }
+local function mirror(path) return reshape(path, function(x, y) return 100 - x, y end) end
+local DUCK_LEFT = {}
+for part, path in pairs(DUCK) do DUCK_LEFT[part] = mirror(path) end
+
+local ducks = {}
+
+local function new_duck(width)
+    local dir = math.random() < 0.5 and 1 or -1
+    return { dir = dir, x = dir > 0 and -120 or width + 120, base = 200 + math.random() * 650,
+             speed = 170 + math.random() * 110, amp = 25 + math.random() * 60,
+             bob = 0.6 + math.random() * 0.7, flap = 7 + math.random() * 3,
+             phase = math.random() * 6.28, size = 95 + math.random() * 35,
+             colours = math.random() < 0.35 and HEN or DRAKE }
+end
+
+local function draw_ducks(out, width, now, dt)
+    local count = math.max(1, math.floor((tonumber(opts.snowflakes) or 60) / 15))
+    if #ducks < count and math.random() < dt * 0.5 then ducks[#ducks + 1] = new_duck(width) end
+    local keep = {}
+    for _, d in ipairs(ducks) do
+        d.x = d.x + d.dir * d.speed * dt
+        if d.x > -150 and d.x < width + 150 then keep[#keep + 1] = d end
+        local wave = now * d.bob + d.phase
+        local y = d.base + math.sin(wave) * d.amp
+        local tilt = -d.dir * math.cos(wave) * d.amp * d.bob * 0.25   -- nose up while climbing
+        local f = math.sin(now * d.flap + d.phase)                      -- the wing: up 1 .. down -1
+        local shapes = d.dir > 0 and DUCK or DUCK_LEFT
+        local wing = reshape(DUCK.wing, function(x, yy) return x, 52 + (yy - 52) * f end)
+        if d.dir < 0 then wing = mirror(wing) end
+        for _, part in ipairs(DUCK_ORDER) do
+            local path, colour = shapes[part], d.colours[part]
+            if part == "wing" then path = wing end
+            if part == "wing_back" then   -- the far wing: a darker copy, a little behind
+                path, colour = wing, "&H303A44&"
+            end
+            if path and colour then
+                out[#out + 1] = string.format(
+                    "{\\an5\\pos(%.1f,%.1f)\\frz%.1f\\fscx%.0f\\fscy%.0f\\bord1.4\\3c&H1A1A1A&\\shad0\\1c%s%s\\p1}%s%s{\\p0}",
+                    d.x + (part == "wing_back" and d.dir * 6 or 0), y - (part == "wing_back" and 3 or 0),
+                    tilt, d.size, d.size, colour, card_clip, CORNERS100, path)
+            end
+        end
+    end
+    ducks = keep
+end
+
 local function draw_snow()   -- (every frame: snow, hearts, shamrocks, leaves, butterflies, fireworks)
     local width = canvas_width()
     local now = mp.get_time()
@@ -694,6 +765,8 @@ local function draw_snow()   -- (every frame: snow, hearts, shamrocks, leaves, b
         draw_fireworks(out, width, now)
     elseif kind == "butterflies" then
         draw_butterflies(out, width, now, dt)
+    elseif kind == "ducks" then
+        if opts.ducks == "yes" then draw_ducks(out, width, now, dt) end
     elseif kind == "bubbles" then
         draw_falling(out, width, now, dt, kind)
         draw_atoms(out, width, now, dt)
@@ -705,13 +778,88 @@ local function draw_snow()   -- (every frame: snow, hearts, shamrocks, leaves, b
     snow_overlay:update()
 end
 
+-- The pop-in picture (April Fools'): every few minutes, while the dashboard or the history
+-- slide is up, dashboard.py's picture slides up from the bottom right corner with its caption,
+-- stays a moment and drops back.
+local peek_text = mp.create_osd_overlay("ass-events")
+peek_text.z = 5
+local peek_timer, peek_now, peek_next = nil, nil, nil
+local shown_since = 0   -- when the picture on screen was loaded (set below)
+local PEEK_RISE, PEEK_HOLD = 0.22, 1.7
+
+local function peek_info()
+    local f = opts.peek_file ~= "" and io.open(opts.peek_file, "r")
+    if not f then return nil end
+    local data = utils.parse_json(f:read("*a") or "")
+    f:close()
+    if type(data) ~= "table" or not data.file or not data.w or not data.h then return nil end
+    return data
+end
+
+local function peek_hide()
+    mp.commandv("overlay-remove", "40")
+    peek_text:remove()
+end
+
+local function peek_frame()
+    local now = mp.get_time()
+    local up_here = showing == "clock" or showing == "still"
+    if not peek_now then
+        if not peek_next then peek_next = now + 20 + math.random() * 40 end
+        if up_here and now >= peek_next and now - shown_since > 3 then
+            peek_next = now + (tonumber(opts.peek_minutes) or 5) * 60 * (0.6 + math.random() * 0.8)
+            local info = peek_info()
+            if info then peek_now = { t0 = now, info = info } end
+        end
+        return
+    end
+    local t = now - peek_now.t0
+    local d = mp.get_property_native("osd-dimensions")
+    if not up_here or t > 2 * PEEK_RISE + PEEK_HOLD or not d or not d.w or d.w == 0 then
+        peek_hide()
+        peek_now = nil
+        return
+    end
+    local up = 1
+    if t < PEEK_RISE then up = t / PEEK_RISE
+    elseif t > PEEK_RISE + PEEK_HOLD then up = 1 - (t - PEEK_RISE - PEEK_HOLD) / PEEK_RISE end
+    up = 1 - (1 - math.max(0, up)) ^ 2   -- quick, then easing in
+    local i = peek_now.info
+    local shown = math.min(i.h, math.floor(i.h * up + 0.5))   -- rows of the picture on screen
+    if shown < 2 then peek_hide(); return end
+    local x = math.floor(d.w - i.w - d.h * 0.04)
+    -- (its top rows, at the bottom of the screen: it rises out of the bottom edge)
+    mp.commandv("overlay-add", "40", tostring(x), tostring(d.h - shown), i.file, "0", "bgra",
+        tostring(i.w), tostring(shown), tostring(i.stride))
+    local caption = type(i.caption) == "string" and i.caption or ""
+    if caption ~= "" then   -- to the left of the picture, on the 1080-line canvas
+        local c = 1080 / d.h
+        peek_text.res_x, peek_text.res_y = canvas_width(), 1080
+        peek_text.data = string.format(
+            "{\\an6\\pos(%.1f,%.1f)\\fnInter\\b1\\fs100\\bord7\\3c&H101010&\\shad3\\4c&H000000&\\1c&HFFFFFF&}%s",
+            (x - d.h * 0.02) * c, (d.h - shown + i.h * 0.5) * c, ass_escape(caption))
+        peek_text:update()
+    end
+end
+
+local function peek_run(on)
+    if on and not peek_timer then
+        peek_next = nil
+        peek_timer = mp.add_periodic_timer(1 / 30, peek_frame)
+    elseif not on and peek_timer then
+        peek_timer:kill(); peek_timer = nil
+        peek_now = nil
+        peek_hide()
+    end
+end
+
 local function decorations(on)
     local theme, colours = nil, nil
     if on then theme, colours = theme_now() end
     if theme ~= current or (colours or "winter") ~= light_colours then   -- start afresh
         if lights_timer then lights_timer:kill(); lights_timer = nil; lights_overlay:remove() end
         if snow_timer then snow_timer:kill(); snow_timer = nil; snow_overlay:remove() end
-        flakes, bursts, next_burst, butterflies, atoms = {}, {}, 0, {}, {}
+        flakes, bursts, next_burst, butterflies, atoms, ducks = {}, {}, 0, {}, {}, {}
         current, light_colours = theme, colours or "winter"
     end
     local parts = theme and PARTS[theme] or {}
@@ -720,6 +868,7 @@ local function decorations(on)
         local still = light_colours == "spring" or light_colours == "history"   -- flowers, bunting
         lights_timer = mp.add_periodic_timer(still and 60 or 0.7, draw_lights)
     end
+    peek_run(theme == "aprilfools" and opts.peek == "yes")
     if parts.fall and not snow_timer then
         last_frame = nil
         snow_timer = mp.add_periodic_timer(1 / 24, draw_snow)
@@ -919,6 +1068,7 @@ mp.register_event("file-loaded", function()
         local info = utils.file_info(path)
         shown_mtime = info and info.mtime or nil
     end
+    shown_since = mp.get_time()
     decorations(showing == "clock" or showing == "still")
     scroll_update()
     countdown_update()
