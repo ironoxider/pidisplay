@@ -132,10 +132,15 @@ if [ -f /etc/av-display.conf ]; then
         echo "Added the days-ahead and empty-box photo settings to /etc/av-display.conf"
     fi
     if grep -q '^DASHBOARD_EMPTY_SLIDE=' /etc/av-display.conf && ! grep -q '^THISDAY=' /etc/av-display.conf; then
-        sed -n '/^# ---- This day in history/,/^THISDAY_WIKIPEDIA=/p' av-display.conf | sed '1s/^/\n/' >/tmp/av-td.$$
+        sed -n '/^# ---- This Day in History/,/^THISDAY_APRIL_FOOLS=/p' av-display.conf | sed '1s/^/\n/' >/tmp/av-td.$$
         sed -i '/^DASHBOARD_EMPTY_SLIDE=/r /tmp/av-td.'$$ /etc/av-display.conf
         rm -f /tmp/av-td.$$
-        echo "Added the This day in history slide to /etc/av-display.conf"
+        echo "Added the This Day in History slide to /etc/av-display.conf"
+    elif grep -q '^THISDAY_WIKIPEDIA=' /etc/av-display.conf && ! grep -q '^THISDAY_APRIL_FOOLS=' /etc/av-display.conf; then
+        grep -B1 '^THISDAY_APRIL_FOOLS=' av-display.conf >/tmp/av-af.$$
+        sed -i '/^THISDAY_WIKIPEDIA=/r /tmp/av-af.'$$ /etc/av-display.conf
+        rm -f /tmp/av-af.$$
+        echo "Added the April Fools' Day setting to /etc/av-display.conf"
     fi
     if grep -q '^DASHBOARD_BETWEEN_PERIODS=' /etc/av-display.conf && ! grep -q '^DASHBOARD_BETWEEN_TITLE=' /etc/av-display.conf; then
         grep -E '^DASHBOARD_(BETWEEN_TITLE|BETWEEN_COLOUR|COUNTDOWN|HURRY_SECONDS)=' av-display.conf >/tmp/av-cd.$$

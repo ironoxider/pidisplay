@@ -427,6 +427,11 @@ The entries come from two places:
   history stay in). Turn this off with **Add entries from Wikipedia** (`THISDAY_WIKIPEDIA=no`)
   to show only the school's list.
 
+**On April 1** the slide shows made-up, silly entries instead ("Someone accidentally prints out the
+whole Internet. It fills 14 school buses."), 8 of the 16 `aprilfools` rows in `thisday.csv`, a different
+mix each year. "April Fools' Day!" is shown next to the date and the footer says none of it
+happened. Turn this off with **April Fools' Day entries** (`THISDAY_APRIL_FOOLS=no`).
+
 `sudo av-display --thisday` lists today's entries, and anything that was filtered out.
 
 The dashboard and this slide use the school website's fonts, Alike and Inter (in `fonts/`, free
@@ -524,6 +529,7 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_EMPTY_SLIDE` | `yes` | No lessons or clubs to show: one of the slideshow's photos fills that box |
 | `THISDAY` | `yes` | Show the "This Day in History" slide once each time round |
 | `THISDAY_WIKIPEDIA` | `yes` | Add entries from Wikipedia to the school's own list (filtered) |
+| `THISDAY_APRIL_FOOLS` | `yes` | On April 1, made-up silly entries instead (clearly marked) |
 | `MPV_OPTIONS` | *(empty)* | Extra mpv options, e.g. `"--drm-connector=HDMI-A-2"` for the second HDMI port, `"--video-rotate=90"` for a portrait screen |
 
 `/etc/av-display.conf` can only be read by root, since it may hold the share's password.

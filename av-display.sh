@@ -84,6 +84,7 @@ DASHBOARD_UPCOMING_DAYS=7
 DASHBOARD_EMPTY_SLIDE=yes
 THISDAY=no
 THISDAY_WIKIPEDIA=yes
+THISDAY_APRIL_FOOLS=yes
 [ -f "$CONF" ] && . "$CONF"
 
 TTY=${AV_TTY:-/dev/tty1}
@@ -397,6 +398,7 @@ dashboard_loop() {
 
 thisday_args() {   # the settings thisday.py needs, as arguments
     THISDAY_ARGS=(--cache "$STATE_DIR/thisday" --wikipedia "$THISDAY_WIKIPEDIA"
+                  --april-fools "${THISDAY_APRIL_FOOLS:-yes}"
                   --logo "$DASHBOARD_LOGO" --theme "$DASHBOARD_THEME" --background "$DASHBOARD_BACKGROUND"
                   --header "$DASHBOARD_HEADER" --cards "$DASHBOARD_CARDS" --text "$DASHBOARD_TEXT"
                   --highlight "$DASHBOARD_HIGHLIGHT" --holiday-colours "$DASHBOARD_HOLIDAY_COLOURS")

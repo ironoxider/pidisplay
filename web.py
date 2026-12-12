@@ -118,6 +118,8 @@ SETTINGS = [
          "Once each time round the slideshow, in the dashboard's colours and decorations."),
         ("THISDAY_WIKIPEDIA", "Add entries from Wikipedia", "yesno",
          "no = only the school's own list (thisday.csv). Wikipedia's are filtered: nothing sexual, no massacres or the like."),
+        ("THISDAY_APRIL_FOOLS", "April Fools' Day entries", "yesno",
+         "On 1 April the slide shows made-up, silly entries instead (marked \u201cApril Fools' Day!\u201d, and the footer says none of it happened)."),
     ]),
     ("Clock and weather", [
         ("INFO_BAR", "Date, time and weather strip on photos", "yesno", ""),

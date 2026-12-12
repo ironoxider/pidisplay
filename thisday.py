@@ -165,11 +165,13 @@ main.one { grid-template-columns: 1fr; }
 .text { flex: 1; font-size: 29px; line-height: 1.32; display: -webkit-box; -webkit-line-clamp: 4;
         -webkit-box-orient: vertical; overflow: hidden; }
 .pic { flex: none; width: 150px; height: 150px; border-radius: 14px; object-fit: cover; }
+.fools { color: var(--hi); font-weight: 600; margin-right: 18px; }
+footer.fools { font-size: 24px; bottom: 8px; opacity: 1; margin: 0; }
 footer { position: absolute; bottom: 12px; right: 44px; font-size: 17px; color: var(--faint); }
 """
 
 
-def render(entries, date, title, logo, colours, fonts=""):
+def render(entries, date, title, logo, colours, fonts="", fools=False):
     def card(i):
         year = str(i["year"])
         ago = ""
@@ -186,11 +188,15 @@ def render(entries, date, title, logo, colours, fonts=""):
         '<div class="card"><div class="text">Nothing for today.</div></div>')
     wiki = any(i["source"] == "wikipedia" for i in entries)
     foot = '<footer>Some entries from Wikipedia, "On this day" (CC BY-SA)</footer>' if wiki else ""
+    when = f"{date.strftime('%A')}, {date.strftime('%B')} {date.day}"
+    if fools:   # made up: said plainly, so nobody takes it home as fact
+        when = f'<span class="fools">April Fools\' Day!</span> {when}'
+        foot = "<footer class=\"fools\">Happy April Fools' Day! None of these really happened.</footer>"
     logo_img = f'<img class="logo" src="{logo}" alt="">' if logo else ""
     cls = ' class="one"' if len(entries) <= 3 else ""
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{fonts}{colours}{CSS}</style></head><body>
 <header>{logo_img}<div class="title">{html.escape(title or "This Day in History")}</div>
-<div class="date">{date.strftime('%A')}, {date.strftime('%B')} {date.day}</div></header>
+<div class="date">{when}</div></header>
 <main{cls}>{body}</main>{foot}</body></html>
 """
 
@@ -207,6 +213,8 @@ def main(argv=None):
     p.add_argument("--title", default="This Day in History")
     p.add_argument("--logo", default="")
     p.add_argument("--theme", default="hudson")
+    p.add_argument("--april-fools", default="yes", choices=["yes", "no"],
+                   help="on 1 April, made-up entries (the aprilfools rows of the list) instead")
     p.add_argument("--occasion-file", default="",
                    help="the dashboard's choice of decorations (its colours are used here too)")
     p.add_argument("--holiday-colours", default="yes", choices=["yes", "no"])
@@ -220,11 +228,14 @@ def main(argv=None):
         today = today.replace(month=m, day=d)
     log = lambda msg: print(msg, file=sys.stderr)
     school = read_csv(args.csv, today.month, today.day)
+    fools = args.april_fools == "yes" and (today.month, today.day) == (4, 1) and any(
+        i["kind"] == "aprilfools" for i in school)
+    school = [i for i in school if (i["kind"] == "aprilfools") == fools]
     wiki_raw = []
-    if args.wikipedia_file:
+    if args.wikipedia_file and not fools:
         with open(args.wikipedia_file, encoding="utf-8") as f:
             wiki_raw = json.load(f).get("selected", [])
-    elif args.wikipedia == "yes":
+    elif args.wikipedia == "yes" and not fools:
         wiki_raw = fetch_wikipedia(today.month, today.day, args.cache, log)
     wiki, dropped = [], []
     for item in wiki_raw:
@@ -258,7 +269,7 @@ def main(argv=None):
             pass
     colours = dashboard.theme_css(args.theme, {k: getattr(args, k) for k in dashboard.COLOUR_PARTS},
                                   holiday)
-    page = render(entries, today, args.title, dashboard.logo_data(args.logo), colours, dashboard.font_css())
+    page = render(entries, today, args.title, dashboard.logo_data(args.logo), colours, dashboard.font_css(), fools)
     with open(args.out + ".tmp", "w", encoding="utf-8") as f:
         f.write(page)
     os.chmod(args.out + ".tmp", 0o644)
