@@ -36,6 +36,7 @@ SHUFFLE=no
 AUDIO=hdmi
 USE_USB=yes
 USB_FOLDER=slideshow
+USB_DASHBOARD=no
 NETWORK_SHARE=
 NETWORK_USER=
 NETWORK_PASSWORD=
@@ -462,7 +463,7 @@ with_dashboard() {   # with_dashboard ITEMS...   -> ITEMS with the dashboard put
 }
 
 run_mpv() {
-    local folder files list running_list= items f url png
+    local folder files list running_list= items f url png stick_only
     mkdir -p "$PAGES_DIR" "$RUN_DIR"
     [ -n "$PAGE_USER" ] && chown "$PAGE_USER" "$PAGES_DIR" 2>/dev/null
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ]; } && { [ -n "$WEATHER_ZIP" ] || [ -n "$WEATHER_LAT" ]; }; then
@@ -482,7 +483,11 @@ run_mpv() {
     while true; do
         folder=$(pick_folder)
         mapfile -t files < <(media_for "$folder")
-        if [ "$DASHBOARD" = yes ]; then   # the photos, for the dashboard's empty lessons box
+        # A plugged-in stick is shown on its own (no dashboard or history slide), unless
+        # USB_DASHBOARD=yes.
+        stick_only=no
+        [ "${folder#"$USB_MOUNT"}" != "$folder" ] && [ "$USB_DASHBOARD" != yes ] && stick_only=yes
+        if [ "$DASHBOARD" = yes ] && [ "$stick_only" = no ]; then   # the photos, for the dashboard's empty lessons box
             for f in "${files[@]}"; do has_ext "$f" "$IMAGE_EXT" && printf '%s\n' "$f"; done \
                 >"$DASH_SLIDES.tmp" && mv -f "$DASH_SLIDES.tmp" "$DASH_SLIDES"
         fi
@@ -507,9 +512,11 @@ run_mpv() {
                 items+=("$f")
             fi
         done
-        with_thisday "${items[@]}"
-        with_dashboard "${ITEMS[@]}"
-        items=("${ITEMS[@]}")
+        if [ "$stick_only" = no ]; then
+            with_thisday "${items[@]}"
+            with_dashboard "${ITEMS[@]}"
+            items=("${ITEMS[@]}")
+        fi
         # Names plus size and time, so a file replaced under the same name is picked up too.
         # (Not the page pictures' times: those change every few minutes, and mpv simply
         # shows the new picture next time round.)
@@ -620,12 +627,18 @@ pick_folder() {
                 mkdir -p "$USB_MOUNT"
                 mount -o ro "$dev" "$USB_MOUNT" 2>/dev/null && break
             done
-        elif ! ls "$USB_MOUNT" >/dev/null 2>&1; then
-            umount -l "$USB_MOUNT" 2>/dev/null   # stick was pulled out
+        else
+            local src
+            src=$(findmnt -n -o SOURCE "$USB_MOUNT" 2>/dev/null)
+            if [ ! -b "$src" ] || ! ls "$USB_MOUNT" >/dev/null 2>&1; then
+                umount -l "$USB_MOUNT" 2>/dev/null   # stick was pulled out
+            fi
         fi
         if mountpoint -q "$USB_MOUNT"; then
-            if [ -d "$USB_MOUNT/$USB_FOLDER" ]; then echo "$USB_MOUNT/$USB_FOLDER"; return; fi
-            echo "$USB_MOUNT"; return
+            local on=$USB_MOUNT
+            [ -d "$USB_MOUNT/$USB_FOLDER" ] && on=$USB_MOUNT/$USB_FOLDER
+            # (a stick with nothing to show, like one left in by mistake, is ignored)
+            if [ -n "$(list_media "$on" | head -n 1)" ]; then echo "$on"; return; fi
         fi
     fi
     if [ -n "$NETWORK_SHARE" ] && [ -n "$(ls -A "$NET_COPY" 2>/dev/null)" ]; then

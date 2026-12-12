@@ -93,8 +93,12 @@ network folder and other settings stay as they are. Afterwards you can delete th
 ## Changing what's shown
 
 - **USB stick (easiest):** put the files in a folder named `slideshow` on a USB stick and plug it in.
-  While it's plugged in, the Pi shows the stick instead of `/home/pi/media`. Pull it out to go back.
-  New files are picked up at the end of the current pass.
+  Within about 10 seconds (no reboot) the Pi shows only the stick: no dashboard, no history
+  slide, not even between classes, just the clock in the corner. A single picture stays up until
+  the stick is pulled out; then everything goes back to normal by itself. Handy for staff who need
+  the screen for an event without going near the settings page. A stick with nothing to show is
+  ignored. To keep the dashboard coming round with a stick in, set `USB_DASHBOARD=yes`; to ignore
+  sticks altogether, `USE_USB=no`. New files are picked up at the end of the current pass.
 - **Network folder:** point the Pi at a shared folder on a server (see *Network folder* below). Every
   2 minutes it copies any changes onto its SD card and shows them. Several Pis can share one folder.
 - **Settings page:** open the Pi's address in a browser, go to **Photos and videos** and drag files
@@ -508,6 +512,7 @@ run `sudo systemctl restart av-display`:
 | `AUDIO` | `hdmi` | Video sound with omxplayer: `hdmi`, `local` (headphone jack), `both` |
 | `USE_USB` | `yes` | Show a plugged-in USB stick instead |
 | `USB_FOLDER` | `slideshow` | Folder on the stick (the whole stick if it isn't there) |
+| `USB_DASHBOARD` | `no` | `no` = a stick is shown on its own; `yes` = the dashboard and history slide still come round |
 | `NETWORK_SHARE` | *(empty)* | Network folder, e.g. `"//server/share/folder"`; empty = off |
 | `NETWORK_USER`, `NETWORK_PASSWORD` | *(empty)* | Account for the share; empty user = guest |
 | `NETWORK_DOMAIN` | *(empty)* | Windows domain, if needed |

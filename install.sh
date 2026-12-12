@@ -165,6 +165,12 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-bc.$$
         echo "Added the between-classes colour setting to /etc/av-display.conf"
     fi
+    if grep -q '^USB_FOLDER=' /etc/av-display.conf && ! grep -q '^USB_DASHBOARD=' /etc/av-display.conf; then
+        grep -B2 '^USB_DASHBOARD=' av-display.conf >/tmp/av-usb.$$
+        sed -i '/^USB_FOLDER=/r /tmp/av-usb.'$$ /etc/av-display.conf
+        rm -f /tmp/av-usb.$$
+        echo "Added USB_DASHBOARD to /etc/av-display.conf (a USB stick is now shown on its own)"
+    fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
         echo "Network folder is now checked every 2 minutes (was the old default of 15)"

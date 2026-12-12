@@ -61,6 +61,7 @@ SETTINGS = [
         ("SHUFFLE", "Random order", "yesno", ""),
         ("USE_USB", "Show a USB stick when plugged in", "yesno", "Takes priority over everything else."),
         ("USB_FOLDER", "Folder on the USB stick", "text", "The whole stick is used if there is no folder with this name."),
+        ("USB_DASHBOARD", "Dashboard with a USB stick", "yesno", "No: a plugged-in stick is shown on its own, without the dashboard or the history slide, until it's pulled out. Yes: they still come round."),
     ]),
     ("Network folder", [
         ("NETWORK_SHARE", "Shared folder", "text", "Like //server/share/Lobby TV (\\\\server\\share also works). Empty = off."),
