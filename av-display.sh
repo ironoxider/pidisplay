@@ -105,7 +105,7 @@ DASH_OCCASION=$RUN_DIR/dashboard-occasion   # "break" on the last day before a b
 DASH_COUNTDOWN=$RUN_DIR/dashboard-countdown   # between classes: when the next bell rings
 DASH_SLIDES=$RUN_DIR/slides.list   # the slideshow's photos: one fills an empty lessons box
 THISDAY_HTML=$RUN_DIR/thisday.html
-THISDAY_PNG=$DASH_DIR/thisday.png   # "This day in history" (thisday.py), made once a day
+THISDAY_PNG=$DASH_DIR/thisday.png   # "This Day in History" (thisday.py), made once a day
 SCREEN_FILE=$RUN_DIR/screen-size    # the screen's size in pixels, written by infobar.lua
 PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as root
 declare -A WARNED=()
@@ -402,7 +402,7 @@ thisday_args() {   # the settings thisday.py needs, as arguments
 }
 
 thisday_loop() {
-    # The "This day in history" picture: made again when the date or the dashboard's
+    # The "This Day in History" picture: made again when the date or the dashboard's
     # decorations change (checked every 5 minutes), or when the school's list is edited.
     local key last=
     thisday_args

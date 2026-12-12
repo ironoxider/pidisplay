@@ -109,8 +109,8 @@ SETTINGS = [
         ("DASHBOARD_UPCOMING_DAYS", "Events: days ahead", "int", "The events box lists today, then this many days ahead. 0 = today only."),
         ("DASHBOARD_EMPTY_SLIDE", "Photo in an empty lessons box", "yesno", "When there are no lessons or clubs to show, one of the slideshow's photos fills that box."),
     ]),
-    ("This day in history", [
-        ("THISDAY", "Show the \u201cThis day in history\u201d slide", "yesno",
+    ("This Day in History", [
+        ("THISDAY", "Show the \u201cThis Day in History\u201d slide", "yesno",
          "Once each time round the slideshow, in the dashboard's colours and decorations."),
         ("THISDAY_WIKIPEDIA", "Add entries from Wikipedia", "yesno",
          "no = only the school's own list (thisday.csv). Wikipedia's are filtered: nothing sexual, no massacres or the like."),

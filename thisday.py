@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""This day in history: a slide for the AV Display slideshow.
+"""This Day in History: a slide for the AV Display slideshow.
 
 Each day it picks a few things that happened on this date: some from the school-friendly
 list that comes with AV Display (thisday.csv, which you can add to), and some from
@@ -189,7 +189,7 @@ def render(entries, date, title, logo, colours, fonts=""):
     logo_img = f'<img class="logo" src="{logo}" alt="">' if logo else ""
     cls = ' class="one"' if len(entries) <= 3 else ""
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{fonts}{colours}{CSS}</style></head><body>
-<header>{logo_img}<div class="title">{html.escape(title or "This day in history")}</div>
+<header>{logo_img}<div class="title">{html.escape(title or "This Day in History")}</div>
 <div class="date">{date.strftime('%A')}, {date.strftime('%B')} {date.day}</div></header>
 <main{cls}>{body}</main>{foot}</body></html>
 """
@@ -204,7 +204,7 @@ def main(argv=None):
     p.add_argument("--wikipedia", default="yes", choices=["yes", "no"])
     p.add_argument("--wikipedia-file", help="testing: read Wikipedia's entries from this JSON file")
     p.add_argument("--cache", default="/var/lib/av-display/thisday")
-    p.add_argument("--title", default="This day in history")
+    p.add_argument("--title", default="This Day in History")
     p.add_argument("--logo", default="")
     p.add_argument("--theme", default="hudson")
     p.add_argument("--occasion-file", default="",
