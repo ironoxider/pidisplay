@@ -72,6 +72,10 @@ SETTINGS = [
         ("NETWORK_SYNC_MINUTES", "Check for changes every (minutes)", "int", ""),
         ("NETWORK_OPTIONS", "Extra mount options", "text", "For an old NAS that won't connect, try vers=2.0"),
     ]),
+    ("Google Drive folder", [
+        ("DRIVE_FOLDER", "Folder link", "text", "A Google Drive folder shared with the Google key's address (below) as a Viewer. Its Google Slides, Docs, photos, videos and PDFs join the slideshow. Empty = off."),
+        ("DRIVE_SYNC_MINUTES", "Check for changes every (minutes)", "int", ""),
+    ]),
     ("Dashboard", [
         ("DASHBOARD", "Show the dashboard slide", "yesno", "Pi 3 B+, 4 or 5 on the current OS."),
         ("DASHBOARD_TITLE", "Title", "text", "Shown at the top of the dashboard. The logo is uploaded further down."),
@@ -549,7 +553,7 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
          '<button class="quiet">Remove picture</button></form>' % csrf) if has_peek else "",
         json.dumps(csrf))
     email = key_email(key_file(values))
-    body += ('<div class="card"><h2>Google key (for the dashboard)</h2>'
+    body += ('<div class="card"><h2>Google key (for the dashboard and Google Drive)</h2>'
              '<p>%s</p>'
              '<form method="post" action="/key" id="keyform"><input type=hidden name=csrf value="%s">'
              '<input type=file accept=".json,application/json" id="keyfile">'
@@ -558,7 +562,7 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
              '<script>document.getElementById("keyfile").onchange=function(e){var f=e.target.files[0];'
              'if(!f)return;var r=new FileReader();r.onload=function(){document.getElementById("keytext").value=r.result};'
              'r.readAsText(f)};</script></div>') % (
-        ("Key installed. Share each sheet and calendar with <code>%s</code>." % esc(email)) if email
+        ("Key installed. Share each sheet, calendar and the Google Drive folder with <code>%s</code>." % esc(email)) if email
         else "No key yet. Create one as described in the README, then choose the .json file here.", csrf)
     body += ('<div class="card"><h2>Password for this page</h2>'
              '<form method="post" action="/password"><input type=hidden name=csrf value="%s">'

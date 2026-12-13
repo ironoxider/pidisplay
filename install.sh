@@ -55,7 +55,7 @@ fi
 echo "== Installing AV Display"
 install -m 755 av-display.sh /usr/local/bin/av-display
 install -d /usr/local/lib/av-display /var/lib/av-display
-install -m 644 infobar.lua weather.py dashboard.py web.py thisday.py /usr/local/lib/av-display/
+install -m 644 infobar.lua weather.py dashboard.py web.py thisday.py drive.py /usr/local/lib/av-display/
 # The school's own "This day in history" list (edit thisday.csv here, then run this again).
 install -m 644 thisday.csv /usr/local/lib/av-display/
 # The school website's fonts: for the pages (Chromium) and the clock (mpv).
@@ -175,6 +175,12 @@ if [ -f /etc/av-display.conf ]; then
         sed -i '/^USB_FOLDER=/r /tmp/av-usb.'$$ /etc/av-display.conf
         rm -f /tmp/av-usb.$$
         echo "Added USB_DASHBOARD to /etc/av-display.conf (a USB stick is now shown on its own)"
+    fi
+    if grep -q '^NETWORK_SYNC_MINUTES=' /etc/av-display.conf && ! grep -q '^DRIVE_FOLDER=' /etc/av-display.conf; then
+        sed -n '/^# ---- Google Drive folder/,/^DRIVE_SYNC_MINUTES=/p' av-display.conf | sed '1s/^/\n/' >/tmp/av-drive.$$
+        sed -i '/^NETWORK_SYNC_MINUTES=/r /tmp/av-drive.'$$ /etc/av-display.conf
+        rm -f /tmp/av-drive.$$
+        echo "Added the Google Drive folder settings to /etc/av-display.conf"
     fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf

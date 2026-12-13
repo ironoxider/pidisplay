@@ -44,6 +44,8 @@ NETWORK_PASSWORD=
 NETWORK_DOMAIN=
 NETWORK_OPTIONS=
 NETWORK_SYNC_MINUTES=2
+DRIVE_FOLDER=             # a Google Drive folder's link: its slides, docs, photos, videos are shown
+DRIVE_SYNC_MINUTES=2
 PLAYER=auto
 MPV_OPTIONS=
 INFO_BAR=yes
@@ -123,6 +125,7 @@ PAGE_USER=${AV_PAGE_USER-avdisplay}   # Chromium runs as this user, never as roo
 declare -A WARNED=()
 NET_MOUNT=/mnt/av-display-share
 NET_COPY=/var/lib/av-display/network
+DRIVE_COPY=/var/lib/av-display/drive   # the copy of the Google Drive folder (drive.py)
 FBI_PID=
 MPV_PID=
 WEATHER_PID=
@@ -618,6 +621,18 @@ sync_network_now() {
     umount -l "$NET_MOUNT"
 }
 
+drive_sync() {   # copy the Google Drive folder (only what changed)
+    python3 -I "$LIB/drive.py" sync --folder "$DRIVE_FOLDER" --key "$GOOGLE_KEY_FILE" \
+        --out "$DRIVE_COPY" "$@" 2>&1 | sed 's/^drive: /av-display: Google Drive: /' >&2
+}
+
+drive_loop() {
+    while true; do
+        drive_sync
+        sleep $(( ${DRIVE_SYNC_MINUTES:-2} > 0 ? ${DRIVE_SYNC_MINUTES:-2} * 60 : 120 ))
+    done
+}
+
 sync_loop() {
     while true; do
         sync_network
@@ -655,10 +670,14 @@ pick_folder() {
     echo "$MEDIA_DIR"
 }
 
-media_for() {   # media_for FOLDER -> its files plus the uploaded ones, all in name order
-    # Uploads are shown with the network folder or MEDIA_DIR; a USB stick still replaces all.
-    if [ "${1#"$USB_MOUNT"}" = "$1" ] && [ -d "$UPLOAD_DIR" ] && [ "$1" != "$UPLOAD_DIR" ]; then
-        { list_media "$1"; list_media "$UPLOAD_DIR"; } | awk -F/ '{ print $NF "\t" $0 }' | sort | cut -f2-
+media_for() {   # media_for FOLDER -> its files plus the uploaded ones and Google Drive's, in name order
+    # Uploads and the Drive folder are shown with the network folder or MEDIA_DIR; a USB
+    # stick still replaces all.
+    if [ "${1#"$USB_MOUNT"}" = "$1" ]; then
+        { list_media "$1"
+          [ -d "$UPLOAD_DIR" ] && [ "$1" != "$UPLOAD_DIR" ] && list_media "$UPLOAD_DIR"
+          [ -n "$DRIVE_FOLDER" ] && list_media "$DRIVE_COPY"
+        } | awk -F/ '{ print $NF "\t" $0 }' | sort | cut -f2-
     else
         list_media "$1"
     fi
@@ -758,6 +777,12 @@ if [ "$1" = --sync ]; then
     exit
 fi
 
+if [ "$1" = --drive ]; then
+    [ -n "$DRIVE_FOLDER" ] || { echo "DRIVE_FOLDER is not set in $CONF"; exit 1; }
+    drive_sync --verbose; ls -lhR "$DRIVE_COPY"
+    exit
+fi
+
 if [ "$1" = --dashboard ]; then
     [ -n "$DASHBOARD_SHEETS$DASHBOARD_CALENDARS" ] || { echo "Set DASHBOARD_SHEETS or DASHBOARD_CALENDARS in $CONF"; exit 1; }
     dashboard_args
@@ -784,8 +809,12 @@ if [ -n "$NETWORK_SHARE" ]; then
     sync_loop &
     SYNC_PID=$!
 fi
+if [ -n "$DRIVE_FOLDER" ]; then
+    drive_loop &
+    DRIVE_PID=$!
+fi
 
-trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; [ -n "$WEATHER_PID" ] && kill "$WEATHER_PID" 2>/dev/null; [ -n "$DASH_PID" ] && kill "$DASH_PID" 2>/dev/null; [ -n "$THISDAY_PID" ] && kill "$THISDAY_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
+trap '[ -n "$SYNC_PID" ] && kill "$SYNC_PID" 2>/dev/null; [ -n "$DRIVE_PID" ] && kill "$DRIVE_PID" 2>/dev/null; [ -n "$WEATHER_PID" ] && kill "$WEATHER_PID" 2>/dev/null; [ -n "$DASH_PID" ] && kill "$DASH_PID" 2>/dev/null; [ -n "$THISDAY_PID" ] && kill "$THISDAY_PID" 2>/dev/null; stop_image; stop_mpv; setterm --default --cursor on >"$TTY" 2>/dev/null; clear >"$TTY" 2>/dev/null; exit 0' TERM INT
 screen_setup
 
 run_classic() {

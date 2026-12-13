@@ -101,6 +101,9 @@ network folder and other settings stay as they are. Afterwards you can delete th
   sticks altogether, `USE_USB=no`. New files are picked up at the end of the current pass.
 - **Network folder:** point the Pi at a shared folder on a server (see *Network folder* below). Every
   2 minutes it copies any changes onto its SD card and shows them. Several Pis can share one folder.
+- **Google Drive folder:** anyone who can edit a shared Drive folder can put Google Slides, Google
+  Docs, photos, videos and PDFs in it, from any computer, Mac or PC (see *Google Drive folder* below).
+  Edits to a Slides deck show within a few minutes.
 - **Settings page:** open the Pi's address in a browser, go to **Photos and videos** and drag files
   in. They are shown along with the network folder (see *Settings page* below).
 - **Copy to the Pi directly:** copy files into `/home/pi/media` with WinSCP / Cyberduck / `scp`
@@ -156,6 +159,37 @@ A plugged-in USB stick still takes priority over the network folder.
 
 To see each copy as it happens: `journalctl -u av-display -f` (Ctrl+C to stop watching). A line
 like `network folder checked: 2 copied, 1 deleted` appears whenever something changed.
+
+## Google Drive folder
+
+The Pi can also show a Google Drive folder, with whatever is in the folder joining the slideshow:
+
+- **Google Slides**: each slide becomes a slide on the screen (16:9 decks fill it). Edit the deck and
+  the screen catches up within a few minutes.
+- **Google Docs**: each page becomes a slide (like a PDF; letter-size pages have small print, so
+  Slides work better for a lobby).
+- **Photos, videos, PDFs**, iPhone photos, `.url` web pages, in sub-folders too, and shortcuts to
+  files elsewhere in Drive. Anything else (Sheets, Word files, ...) is skipped.
+
+Like the network folder, the Pi **copies** the folder (only what changed, every
+`DRIVE_SYNC_MINUTES`) and plays the copy, so the screen keeps going if the internet drops. Files
+play in name order together with everything else; number them (`01 Welcome`, `02 Open House`)
+to set the order. A plugged-in USB stick still takes priority.
+
+1. The Pi reads Drive with the same Google key as the dashboard. If you don't have one yet, follow
+   *Letting the Pi read the sheet* below (steps 1 to 5). In the Google Cloud project, also turn on
+   the Drive API: **APIs & Services > Library > Google Drive API > Enable**.
+2. Make a **new folder just for the screen** (e.g. "Lobby Screen"). Don't share a folder or shared
+   drive that holds anything else: the Pi can read everything shared with it.
+3. Share the folder with the key's e-mail address (shown on the settings page, under *Google key*)
+   as a **Viewer**, unticking "Notify". Share it as **Editor** with the staff who should be able to
+   put things on the screen.
+4. On the settings page, paste the folder's link (from the browser's address bar) into
+   **Google Drive folder > Folder link** and save. (Or `DRIVE_FOLDER=` in `/etc/av-display.conf`.)
+
+`sudo av-display --drive` copies the folder right away and lists what's on the Pi, or says what's
+wrong: not shared with the key's address, the Drive API not turned on, no internet. While running,
+problems show in the log (settings page > Log) as lines starting with `Google Drive:`.
 
 ## Weather bar and web pages (Pi 3 B+, 4, 5)
 
@@ -357,7 +391,8 @@ shared with it. No one's password is stored on the Pi.
 
 1. Go to <https://console.cloud.google.com/>, signed in with your school Google account, and create
    a project (e.g. "AV Display").
-2. **APIs & Services > Library**: search for **Google Sheets API** and click **Enable**.
+2. **APIs & Services > Library**: search for **Google Sheets API** and click **Enable** (and the
+   **Google Drive API** too, for the Google Drive folder).
 3. **APIs & Services > Credentials > Create credentials > Service account**. Give it a name
    (e.g. "av-display"), and click **Done** (no roles needed).
 4. Click the new service account, then **Keys > Add key > Create new key > JSON**. A `.json` file
@@ -525,6 +560,8 @@ run `sudo systemctl restart av-display`:
 | `NETWORK_DOMAIN` | *(empty)* | Windows domain, if needed |
 | `NETWORK_OPTIONS` | *(empty)* | Extra mount options, e.g. `vers=2.0` for an old NAS |
 | `NETWORK_SYNC_MINUTES` | `2` | How often to check the share for changes |
+| `DRIVE_FOLDER` | *(empty)* | A Google Drive folder's link, shown with the rest; empty = off |
+| `DRIVE_SYNC_MINUTES` | `2` | How often to check the Drive folder for changes |
 | `PLAYER` | `auto` | `auto`, or force `mpv` / `omxplayer` |
 | `INFO_BAR` | `yes` | Date/time/weather strip on photos (Pi 4/5) |
 | `INFO_BAR_POSITION` | `bottom` | `bottom` or `top` |
@@ -617,6 +654,7 @@ mogrify -resize 1920x1080\> *.jpg
 - `infobar.lua`: the date/time/weather strip (installed in `/usr/local/lib/av-display/`)
 - `weather.py`: gets the weather for the strip and the dashboard (installed in `/usr/local/lib/av-display/`)
 - `dashboard.py`: builds the dashboard from the sheets (installed in `/usr/local/lib/av-display/`)
+- `drive.py`: copies the Google Drive folder to `/var/lib/av-display/drive`
 - `thisday.py`, `thisday.csv`: the "This Day in History" slide, and the school's own list of entries
 - `fonts/`: the school website's fonts (Alike, Inter) for the dashboard and that slide
 - `dashboard-template.xlsx`: a starter schedule to upload to Google Sheets
