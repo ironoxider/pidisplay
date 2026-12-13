@@ -41,7 +41,7 @@ and newer Raspberry Pi OS versions removed it. So on a B+:
 |---|---|
 | **OS** | **Raspberry Pi OS (Legacy) Lite, "Buster", 32-bit**. Not the newest version, not the desktop version. |
 | **Videos** | **H.264 in .mp4**, **1080p or 720p**, up to 30 fps. Other formats (H.265/HEVC, VP9, most 4K, many phone videos) will stutter or not play: convert them first (see below). |
-| **Photos** | JPG or PNG. Resize big camera photos to **1920×1080**: a 12-megapixel photo takes the B+ several seconds to open. |
+| **Photos** | JPG or PNG (iPhone HEIC, WebP and PDF pages are converted, but slowly on a B+). Resize big camera photos to **1920×1080**: a 12-megapixel photo takes the B+ several seconds to open. |
 | **SD card** | 8 GB or more. |
 | **Power** | A good 5V 2A supply. |
 
@@ -107,6 +107,12 @@ network folder and other settings stay as they are. Afterwards you can delete th
   (host `pi@<pi-name>.local`). Changes show on the next pass.
 - **Order:** files play in name order, including sub-folders. Number them: `01-welcome.jpg`,
   `02-open-house.mp4`, ... Or set `SHUFFLE=yes`.
+- **What can go in:** photos (`.jpg`, `.png`, `.gif`, `.bmp`, iPhone `.heic`, `.webp`), videos
+  (`.mp4`, `.mov`, ...), **PDFs** and `.url` web pages. Each PDF page becomes a slide (the first
+  `PDF_MAX_PAGES`, 20 by default): a landscape PDF, like slides saved from PowerPoint or Google
+  Slides, fills the screen, a portrait flyer fills its height. PDFs and iPhone photos are turned
+  into pictures once, the first time round (a few seconds), and kept. Anything else (Word files,
+  spreadsheets, ...) is simply skipped, and so is a damaged file (the log says which).
 
 ## Network folder
 
@@ -512,6 +518,7 @@ run `sudo systemctl restart av-display`:
 | `AUDIO` | `hdmi` | Video sound with omxplayer: `hdmi`, `local` (headphone jack), `both` |
 | `USE_USB` | `yes` | Show a plugged-in USB stick instead |
 | `USB_FOLDER` | `slideshow` | Folder on the stick (the whole stick if it isn't there) |
+| `PDF_MAX_PAGES` | `20` | At most this many pages of each PDF are shown |
 | `USB_DASHBOARD` | `no` | `no` = a stick is shown on its own; `yes` = the dashboard and history slide still come round |
 | `NETWORK_SHARE` | *(empty)* | Network folder, e.g. `"//server/share/folder"`; empty = off |
 | `NETWORK_USER`, `NETWORK_PASSWORD` | *(empty)* | Account for the share; empty user = guest |

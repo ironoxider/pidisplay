@@ -10,6 +10,11 @@ HOME_DIR=$(getent passwd "$USER_NAME" | cut -d: -f6)
 echo "== Installing programs"
 apt-get update
 apt-get install -y fbi cifs-utils rsync python3
+# PDFs (each page a slide) and iPhone photos (.heic) are turned into pictures first.
+apt-get install -y poppler-utils || echo "Could not install poppler-utils: PDFs won't be shown."
+apt-get install -y libheif-examples || echo "Could not install libheif-examples: iPhone photos (.heic) won't be shown."
+# (newer OS versions ship the iPhone photo decoder separately; older ones have it built in)
+apt-get install -y libheif-plugin-libde265 2>/dev/null || true
 MODEL=$(tr -d '\0' </proc/device-tree/model 2>/dev/null)
 case "$MODEL" in
     *"Pi 4"*|*"Pi 5"*|*"Pi 400"*|*"Pi 500"*) NEW_PI=yes ;;

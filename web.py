@@ -36,6 +36,7 @@ UPLOAD_DIR = os.path.join(STATE_DIR, "uploads")
 IMAGE_EXT = {"jpg", "jpeg", "png", "gif", "bmp"}
 VIDEO_EXT = {"mp4", "m4v", "mov", "mkv", "avi", "h264", "mpg", "mpeg", "webm"}
 PAGE_EXT = {"url"}
+CONVERT_EXT = {"pdf", "heic", "heif", "webp"}   # PDFs (a slide a page) and iPhone photos
 MAX_UPLOAD = 8 * 1024 ** 3      # 8 GB per file
 KEEP_FREE = 300 * 1024 ** 2     # leave this much space on the SD card
 SERVICE = "av-display"
@@ -352,11 +353,11 @@ def addresses():
 
 
 def upload_name(name):
-    """A safe file name for an upload, or None if it isn't a photo, video or .url file."""
+    """A safe file name for an upload, or None if it isn't a photo, video, PDF or .url file."""
     name = os.path.basename(name.replace("\\", "/")).strip()
     name = re.sub(r"[^A-Za-z0-9 ._()&,'+-]", "_", name).lstrip(". ")[:150]
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-    if ext not in IMAGE_EXT | VIDEO_EXT | PAGE_EXT:
+    if ext not in IMAGE_EXT | VIDEO_EXT | PAGE_EXT | CONVERT_EXT:
         return None
     return name
 
@@ -586,8 +587,9 @@ def media_page(csrf, message=None, ok=True):
              'with the same name as one already here replaces it. New files appear within a minute.</p>'
              '<div class="drop" id="drop">Drag photos and videos here, or '
              '<label style="color:var(--accent);cursor:pointer;font-weight:600">choose files'
-             '<input type=file id=pick multiple hidden accept="image/*,video/*,.url,.mkv,.h264"></label>'
-             '<div class="help">Photos (jpg, png, gif), videos (mp4, mov, mkv, ...) and .url web pages. '
+             '<input type=file id=pick multiple hidden accept="image/*,video/*,.url,.mkv,.h264,.pdf,.heic,.heif,.webp"></label>'
+             '<div class="help">Photos (jpg, png, gif, iPhone heic, webp), videos (mp4, mov, mkv, ...), '
+             'PDFs (each page a slide, up to 20) and .url web pages. '
              '%s free on the Pi.</div></div><div id="progress"></div></div>') % (esc(where), esc(size_text(free)))
     files = uploads()
     body += '<div class="card"><h2>Added here (%d)</h2>' % len(files)
@@ -597,11 +599,13 @@ def media_page(csrf, message=None, ok=True):
         body += '<div class="files">'
         for name, size, mtime in files:
             ext = name.rsplit(".", 1)[-1].lower()
-            if ext in IMAGE_EXT:
+            if ext in IMAGE_EXT | {"webp"}:
                 thumb = '<div class="thumb" style="background-image:url(\'/file/%s?%d\')"></div>' % (
                     esc(quote_url(name)), int(mtime))
             else:
-                thumb = '<div class="thumb">%s</div>' % ("&#9654;" if ext in VIDEO_EXT else "&#127760;")
+                thumb = '<div class="thumb">%s</div>' % (
+                    "&#9654;" if ext in VIDEO_EXT else "&#128196;" if ext == "pdf"
+                    else "&#128444;" if ext in CONVERT_EXT else "&#127760;")
             body += ('<div class="file">%s<div class="info"><b>%s</b><br>%s</div>'
                      '<form method="post" action="/delete" onsubmit="return confirm(\'Delete %s?\')">'
                      '<input type=hidden name=csrf value="%s"><input type=hidden name=name value="%s">'
@@ -717,7 +721,7 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import unquote
             name = unquote(path[len("/file/"):])
             full = os.path.join(UPLOAD_DIR, name)
-            if upload_name(name) == name and name.rsplit(".", 1)[-1].lower() in IMAGE_EXT and os.path.isfile(full):
+            if upload_name(name) == name and name.rsplit(".", 1)[-1].lower() in IMAGE_EXT | {"webp"} and os.path.isfile(full):
                 ext = name.rsplit(".", 1)[-1].lower()
                 ctype = {"jpg": "image/jpeg", "jpeg": "image/jpeg"}.get(ext, "image/" + ext)
                 with open(full, "rb") as f:

@@ -37,6 +37,7 @@ AUDIO=hdmi
 USE_USB=yes
 USB_FOLDER=slideshow
 USB_DASHBOARD=no
+PDF_MAX_PAGES=20
 NETWORK_SHARE=
 NETWORK_USER=
 NETWORK_PASSWORD=
@@ -98,11 +99,13 @@ USB_MOUNT=/mnt/av-display-usb
 IMAGE_EXT="jpg jpeg png gif bmp"
 VIDEO_EXT="mp4 m4v mov mkv avi h264 mpg mpeg webm"
 PAGE_EXT="url"
+CONVERT_EXT="pdf heic heif webp"   # turned into pictures first (convert_slides): PDF pages, iPhone photos
 LIB=${AV_LIB:-/usr/local/lib/av-display}
 STATE_DIR=/var/lib/av-display
 RUN_DIR=/run/av-display
 WEATHER_FILE=$RUN_DIR/weather.txt
 PAGES_DIR=$STATE_DIR/pages
+CONVERT_DIR=$STATE_DIR/converted   # pictures made from PDFs and iPhone photos (kept 3 days unused)
 UPLOAD_DIR=$STATE_DIR/uploads   # added on the settings page (web.py); shown with the rest
 DASH_DIR=$STATE_DIR/dashboard
 DASH_HTML=$RUN_DIR/dashboard.html
@@ -291,7 +294,7 @@ render_page() {   # render_page URL OUT.png [ZOOM] [NAME]   (a picture of the pa
 
 screen_scale() {   # how much bigger than 1920x1080 the screen is (from infobar.lua), e.g. 2 for 4K
     local w h
-    read -r w h <"$SCREEN_FILE" 2>/dev/null
+    read -r w h 2>/dev/null <"$SCREEN_FILE"
     if [[ "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]] && [ "$w" -gt 0 ] && [ "$h" -gt 0 ]; then
         awk -v w="$w" -v h="$h" 'BEGIN { s = w / 1920; if (h / 1080 < s) s = h / 1080
                                          if (s < 0.5) s = 0.5; if (s > 2) s = 2; printf "%.3f", s }'
@@ -488,7 +491,10 @@ run_mpv() {
         stick_only=no
         [ "${folder#"$USB_MOUNT"}" != "$folder" ] && [ "$USB_DASHBOARD" != yes ] && stick_only=yes
         if [ "$DASHBOARD" = yes ] && [ "$stick_only" = no ]; then   # the photos, for the dashboard's empty lessons box
-            for f in "${files[@]}"; do has_ext "$f" "$IMAGE_EXT" && printf '%s\n' "$f"; done \
+            for f in "${files[@]}"; do
+                has_ext "$f" "$IMAGE_EXT" && printf '%s\n' "$f"
+                has_ext "$f" "heic heif webp" && expand_media "$f"   # (not PDF pages)
+            done \
                 >"$DASH_SLIDES.tmp" && mv -f "$DASH_SLIDES.tmp" "$DASH_SLIDES"
         fi
         if [ ${#files[@]} -eq 0 ] && { [ "$DASHBOARD" != yes ] || [ ! -s "$DASH_PNG" ]; }; then
@@ -508,6 +514,8 @@ run_mpv() {
                 url=$(page_url "$f") || continue
                 png=$(page_snapshot "$f" "$url")
                 [ -s "$png" ] && items+=("$png")
+            elif has_ext "$f" "$CONVERT_EXT"; then
+                mapfile -t -O "${#items[@]}" items < <(expand_media "$f")
             else
                 items+=("$f")
             fi
@@ -581,7 +589,7 @@ sync_network_now() {
     # video is never shown. --delete-excluded also clears out anything else that was copied
     # by an older version of this program.
     local filters=() ext pat ch c
-    for ext in $IMAGE_EXT $VIDEO_EXT $PAGE_EXT; do   # jpg -> --include=*.[jJ][pP][gG] (any letter case)
+    for ext in $IMAGE_EXT $VIDEO_EXT $PAGE_EXT $CONVERT_EXT; do   # jpg -> --include=*.[jJ][pP][gG] (any letter case)
         pat=
         for (( c=0; c<${#ext}; c++ )); do
             ch=${ext:c:1}
@@ -656,10 +664,70 @@ media_for() {   # media_for FOLDER -> its files plus the uploaded ones, all in n
     fi
 }
 
+convert_slides() {   # convert_slides FILE -> the pictures to show for it (PDF pages, iPhone photo)
+    # Made once (kept by name, size and time) and reused; a file that can't be converted is
+    # skipped. The converting is done as PAGE_USER on a copy, since the file could be anything.
+    local f=$1 key dir tmp ext runas=() n=0 out
+    key=$(stat -c '%n %s %Y' "$f" 2>/dev/null | md5sum | cut -c1-16)
+    dir=$CONVERT_DIR/$key
+    if [ ! -e "$dir/.done" ]; then
+        rm -rf "$dir" "$dir.tmp"
+        mkdir -p "$dir.tmp" || return 0
+        if [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -gt $(( 300 * 1024 * 1024 )) ]; then
+            log "skipping $f: over 300 MB"
+            touch "$dir.tmp/.done"; mv "$dir.tmp" "$dir"; return 0
+        fi
+        ext=${f##*.}; ext=${ext,,}
+        cp "$f" "$dir.tmp/source.$ext" 2>/dev/null
+        if [ -n "$PAGE_USER" ] && id "$PAGE_USER" >/dev/null 2>&1; then
+            chown -R "$PAGE_USER" "$dir.tmp"
+            runas=(runuser -u "$PAGE_USER" --)
+        fi
+        case $ext in
+            pdf)   # each page a slide, sized for the screen (a portrait page fills the height)
+                nice -n 10 timeout 300 "${runas[@]}" pdftoppm -png -l "${PDF_MAX_PAGES:-20}" \
+                    -scale-to "$(awk -v s="$(screen_scale)" 'BEGIN { printf "%d", 1920 * s }')" \
+                    "$dir.tmp/source.pdf" "$dir.tmp/page" >/dev/null 2>&1 ;;
+            heic|heif)   # iPhone photos (only the photo itself, not its depth map)
+                nice -n 10 timeout 120 "${runas[@]}" heif-convert -q 92 \
+                    "$dir.tmp/source.$ext" "$dir.tmp/photo.jpg" >/dev/null 2>&1
+                if [ ! -s "$dir.tmp/photo.jpg" ]; then   # (a burst: its first picture)
+                    out=$(ls "$dir.tmp"/photo-*.jpg 2>/dev/null | grep -v -e depth -e urn | head -n 1)
+                    [ -n "$out" ] && mv "$out" "$dir.tmp/photo.jpg"
+                fi
+                rm -f "$dir.tmp"/photo-* ;;
+            webp)
+                nice -n 10 timeout 120 "${runas[@]}" python3 -I -c '
+import sys
+from PIL import Image, ImageOps
+im = ImageOps.exif_transpose(Image.open(sys.argv[1]))
+im.convert("RGB").save(sys.argv[2], quality=92)' "$dir.tmp/source.webp" "$dir.tmp/photo.jpg" >/dev/null 2>&1 ;;
+        esac
+        rm -f "$dir.tmp"/source.*
+        n=$(ls "$dir.tmp" | grep -c -E '\.(png|jpg)$')
+        if [ "$n" -eq 0 ]; then
+            log "could not show $f (not a readable ${ext^^} file, or its converter is missing)"
+        fi
+        touch "$dir.tmp/.done"
+        mv "$dir.tmp" "$dir"
+    fi
+    touch "$dir"   # still in use (unused ones are cleared out after 3 days)
+    find "$dir" -maxdepth 1 \( -name '*.png' -o -name '*.jpg' \) | sort
+}
+
+expand_media() {   # expand_media FILES... -> the same, with PDFs and iPhone photos as their pictures
+    local f
+    for f in "$@"; do
+        if has_ext "$f" "$CONVERT_EXT"; then convert_slides "$f"; else printf '%s\n' "$f"; fi
+    done
+    find "$CONVERT_DIR" -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} + 2>/dev/null
+}
+
 list_media() {
     local f
     find "$1" -type f ! -name '.*' 2>/dev/null | sort | while IFS= read -r f; do
-        if has_ext "$f" "$IMAGE_EXT" || has_ext "$f" "$VIDEO_EXT" || has_ext "$f" "$PAGE_EXT"; then
+        if has_ext "$f" "$IMAGE_EXT" || has_ext "$f" "$VIDEO_EXT" || has_ext "$f" "$PAGE_EXT" ||
+           has_ext "$f" "$CONVERT_EXT"; then
             echo "$f"
         fi
     done
@@ -727,6 +795,7 @@ run_classic() {
         folder=$(pick_folder)
         # Web pages (.url) need a Pi 4/5; skip them here.
         mapfile -t files < <(media_for "$folder" | grep -vi '\.url$')
+        mapfile -t files < <(expand_media "${files[@]}")
         if [ ${#files[@]} -eq 0 ]; then
             stop_image; LOOP_LIST=
             log "no photos or videos in $folder; checking again in 30 seconds"
