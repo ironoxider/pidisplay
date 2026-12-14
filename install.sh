@@ -7,6 +7,12 @@ cd "$(dirname "$0")"
 USER_NAME=${SUDO_USER:-pi}
 HOME_DIR=$(getent passwd "$USER_NAME" | cut -d: -f6)
 
+# This folder should belong to the user, not root (after a "sudo git clone"), or the next
+# "git pull" stops with "detected dubious ownership in repository".
+if [ -n "$SUDO_USER" ] && [ -d .git ] && [ "$(stat -c %U .)" != "$SUDO_USER" ]; then
+    chown -R "$SUDO_USER": . && echo "This folder now belongs to $SUDO_USER (so git pull works)"
+fi
+
 echo "== Installing programs"
 apt-get update
 apt-get install -y fbi cifs-utils rsync python3

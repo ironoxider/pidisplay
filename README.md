@@ -646,6 +646,10 @@ mogrify -resize 1920x1080\> *.jpg
 - **Get a login screen back:** `sudo systemctl stop av-display` (or SSH in), then
   `sudo systemctl disable av-display` to stop it starting at power-on.
 
+If `git pull` says **detected dubious ownership in repository**, the folder belongs to another
+account (it was downloaded with `sudo git clone`). Give it back to yourself, then update as usual:
+`sudo chown -R "$USER": ~/pidisplay`
+
 ## Files
 
 - `av-display.sh`: the slideshow (installed as `/usr/local/bin/av-display`)
