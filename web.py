@@ -49,6 +49,10 @@ try:   # the dashboard's colour themes, to show each colour's current value
     from dashboard import THEMES
 except Exception:
     THEMES = {}
+try:   # the checklist of automatic decorations
+    from dashboard import AUTO_CHOICES, parse_theme_dates
+except Exception:
+    AUTO_CHOICES, parse_theme_dates = [], None
 COLOUR_KEYS = {"DASHBOARD_BACKGROUND": "background", "DASHBOARD_HEADER": "header",
                "DASHBOARD_CARDS": "cards", "DASHBOARD_TEXT": "text", "DASHBOARD_HIGHLIGHT": "highlight",
                "DASHBOARD_BETWEEN_COLOUR": "highlight"}
@@ -80,15 +84,17 @@ SETTINGS = [
         ("DASHBOARD", "Show the dashboard slide", "yesno", "Pi 3 B+, 4 or 5 on the current OS."),
         ("DASHBOARD_TITLE", "Title", "text", "Shown at the top of the dashboard. The logo is uploaded further down."),
         ("DASHBOARD_DECORATIONS", "Decorations", ["auto", "winter", "valentine", "science", "stpatrick", "piday", "aprilfools", "spring", "fireworks", "history", "autumn", "none", "lights", "snow"],
-         "auto = by the date: winter (lights and snow) 1 Dec - 6 Jan, valentine (hearts) 7 - 14 Feb, "
-         "stpatrick (shamrocks) 10 - 17 Mar, piday 14 Mar, aprilfools (ducks and the pop-in picture) 1 Apr, spring (flowers and butterflies) 20 Mar - 15 Jun, "
-         "fireworks 1 - 4 Jul, history (constitution) 17 Sep, autumn (maple leaves) 22 Sep - 30 Nov, "
-         "and on the days of the events below. Pick one to show it now. "
+         "auto = they change by themselves: the ones ticked in Automatic decorations (below), your own dates, "
+         "and the days of the events below. Pick one to show it now, whatever the date. "
          "lights / snow = winter lights or snow alone."),
-        ("DASHBOARD_BREAK_FIREWORKS", "Fireworks before a break", "yesno",
-         "With auto: fireworks on the last school day before a break (from the No school days in the schedule)."),
-        ("DASHBOARD_SEASONS", "Spring and fall decorations", "yesno",
-         "With auto: flowers and butterflies in spring, falling leaves in the fall. no = only the holidays."),
+        ("DASHBOARD_AUTO_THEMES", "Automatic decorations", ("checks", AUTO_CHOICES),
+         "With auto: tick the ones that should come on by themselves. Fireworks before a break uses "
+         "the No school days in the schedule."),
+        ("DASHBOARD_THEME_DATES", "Your own dates", "text",
+         "With auto: the school's own days, every year, e.g. 12/17=history (History Day), or a range: "
+         "10/26-10/30=autumn. Themes: winter, valentine, stpatrick, piday, spring, fireworks, history, "
+         "science, autumn, aprilfools, lights, snow, or none (a plain day). Separate them with commas. "
+         "They win over the dates above."),
         ("DASHBOARD_EVENT_THEMES", "Themes for events", "text",
          "With auto: an event today whose title has these words brings that theme, e.g. "
          "history day=history, science fair=science, pi day=piday. Separate them with commas. The event must be "
@@ -170,7 +176,14 @@ def read_settings():
     out = subprocess.run(["bash", "-c", script, "bash", CONF], stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, timeout=10).stdout.decode("utf-8", "replace")
     parts = out.split("\0")
-    return {parts[i]: parts[i + 1] for i in range(0, len(parts) - 1, 2)}
+    values = {parts[i]: parts[i + 1] for i in range(0, len(parts) - 1, 2)}
+    try:   # not in the file yet (an older one): av-display ticks them all
+        with open(CONF, encoding="utf-8") as f:
+            if not re.search(r"(?m)^DASHBOARD_AUTO_THEMES=", f.read()) and AUTO_CHOICES:
+                values["DASHBOARD_AUTO_THEMES"] = ",".join(k for k, _ in AUTO_CHOICES)
+    except OSError:
+        pass
+    return values
 
 
 def quote(value):
@@ -208,6 +221,16 @@ def write_settings(changes):
 def clean(key, raw):
     """-> (value, error) for one form field."""
     label, kind = ALL[key]
+    if isinstance(kind, tuple) and kind[0] == "checks":
+        allowed = [k for k, _ in kind[1]]
+        picked = [k for k in raw.split(",") if k]
+        if any(k not in allowed for k in picked):
+            return None, label + ": unknown choice"
+        return ",".join(k for k in allowed if k in picked), None
+    if key == "DASHBOARD_THEME_DATES" and parse_theme_dates and raw.strip():
+        parts = [p for p in re.split(r"[,;\n]", raw) if p.strip()]
+        if len(parse_theme_dates(raw)) != len(parts):
+            return None, label + ": write each one like 12/17=history or 10/26-10/30=autumn"
     if kind == "lines":
         value = " ".join(w for w in raw.split() if w)
     else:
@@ -456,6 +479,15 @@ def page(title, body, csrf=None):
 
 def field(key, label, kind, help_text, value, theme="hudson"):
     name = esc(key)
+    if isinstance(kind, tuple) and kind[0] == "checks":
+        ticked = set(value.split(",")) if value else set()
+        boxes = "".join(
+            '<label style="display:block;font-weight:normal;margin:3px 0"><input type=checkbox name="%s" '
+            'value="%s"%s> %s</label>' % (name, esc(k), " checked" if k in ticked else "", esc(text))
+            for k, text in kind[1])
+        control = '<input type=hidden name="%s" value=""><div>%s</div>' % (name, boxes)
+        help_html = '<div class="help">%s</div>' % esc(help_text) if help_text else ""
+        return ('<div class="row"><label>%s</label><div>%s%s</div></div>' % (esc(label), control, help_html))
     if kind == "yesno" or isinstance(kind, list):
         choices = YESNO if kind == "yesno" else kind
         if value not in choices:
@@ -759,7 +791,8 @@ class Handler(BaseHTTPRequestHandler):
         if length > 200000:
             return None
         data = parse_qs(self.rfile.read(length).decode("utf-8", "replace"), keep_blank_values=True)
-        return {k: v[0] for k, v in data.items()}
+        # (a checklist sends its name once per ticked box, after an empty one)
+        return {k: v[0] if len(v) == 1 else ",".join(x for x in v if x) for k, v in data.items()}
 
     def do_POST(self):
         url = urlparse(self.path)

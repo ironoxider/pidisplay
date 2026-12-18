@@ -23,6 +23,7 @@ local opts = {
     occasion_file = "",   -- dashboard.py writes "break" here on the last day before a break
     break_fireworks = "yes", -- auto: fireworks on the last school day before a break
     seasons = "yes",      -- auto: spring (flowers, butterflies) and fall (leaves) for the season
+    auto_themes = "winter valentine stpatrick piday spring aprilfools july4 constitution autumn events breaks",
     snowflakes = 60,      -- how many (fewer = less work for a Pi 3)
     logo = "",            -- the dashboard's logo: the top string of lights starts after it
     strips = "",          -- dashboard.py's strips.json: the lists that scroll
@@ -163,9 +164,9 @@ local function theme_now()   -- -> theme name, light colours (nil = no decoratio
     if theme and PARTS[theme] then
         return theme, (lights ~= "" and lights) or PARTS[theme].lights
     end
-    -- no word from it yet: by the date alone
+    -- no word from it yet: by the date alone (only what is ticked in DASHBOARD_AUTO_THEMES)
     local month, day = tonumber(os.date("%m")), tonumber(os.date("%d"))
-    local season = nil
+    local season, key = nil, nil
     if month == 12 or (month == 1 and day <= 6) then season = "winter"
     elseif month == 2 and day >= 7 and day <= 14 then season = "valentine"
     elseif month == 3 and day == 14 then season = "piday"
@@ -178,6 +179,10 @@ local function theme_now()   -- -> theme name, light colours (nil = no decoratio
     elseif month == 9 and day == 17 then season = "history"
     elseif (month == 9 and day >= 22) or month == 10 or month == 11 then
         season = opts.seasons == "yes" and "autumn" or nil
+    end
+    key = ({ fireworks = "july4", history = "constitution" })[season] or season
+    if key and not (" " .. opts.auto_themes .. " "):find(" " .. key .. " ", 1, true) then
+        season = nil
     end
     return season, season
 end

@@ -285,6 +285,11 @@ scrolls, the snow falls behind the boxes.)
   an event in the sheet or calendar whose title has "History Day" or "Constitution Day" in it
   brings `history`, "Science Fair" brings `science`, "Pi Day" brings `piday`. Add your own on the
   settings page (**Themes for events**, `DASHBOARD_EVENT_THEMES`), e.g. `field day=fireworks`.
+  **Choose which ones come on by themselves** with the **Automatic decorations** checklist on the
+  settings page (`DASHBOARD_AUTO_THEMES`): untick Valentine's, say, and Feb 7 - 14 stays plain.
+  **Add the school's own days** in **Your own dates** (`DASHBOARD_THEME_DATES`), every year:
+  `12/17=history` for History Day, `10/26-10/30=autumn` for a spirit week, `3/3=none` to keep a day
+  plain. They win over the built-in dates (an event's theme still wins over them).
   **To see when each theme comes on**, press **When do the decorations come on?** on the settings
   page (or run `sudo av-display --decorations`). It lists today's theme and why, the dates for
   every theme, and the coming days from your sheets and calendars that bring one (History Day,
@@ -297,9 +302,8 @@ scrolls, the snow falls behind the boxes.)
   settings you have set still wins over a theme's colours. On the **last school day before a break**
   (February break, spring break, winter break, summer) it shows fireworks, keeping the season's
   lights. A break is when the next school day is 5 or more days away, going by the "No school"
-  days in the sheet or calendar (so a normal or long weekend doesn't count). Turn that off with
-  `DASHBOARD_BREAK_FIREWORKS=no`. Spring and autumn last for weeks; with
-  `DASHBOARD_SEASONS=no`, `auto` shows only the holidays. `lights` and `snow` show the winter lights or the snow alone:
+  days in the sheet or calendar (so a normal or long weekend doesn't count). Turn that off by
+  unticking it in **Automatic decorations** (spring and autumn, which last for weeks, too). `lights` and `snow` show the winter lights or the snow alone:
   on a Pi 3, if videos start to stutter, use `lights`.
 
 ### April Fools' Day
@@ -582,8 +586,9 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_TITLE` | `"The Hudson School"` | Name at the top of the dashboard |
 | `DASHBOARD_LOGO` | `/var/lib/av-display/logo.png` | The logo (uploaded on the settings page) |
 | `DASHBOARD_DECORATIONS` | `auto` | `auto` (by the date and events), `winter`, `valentine`, `science`, `stpatrick`, `piday`, `spring`, `fireworks`, `history`, `autumn`, `none`, `lights`, `snow` |
-| `DASHBOARD_BREAK_FIREWORKS` | `yes` | With `auto`: fireworks on the last school day before a break |
-| `DASHBOARD_SEASONS` | `yes` | With `auto`: spring and autumn decorations too (`no` = only the holidays) |
+| `DASHBOARD_BREAK_FIREWORKS`, `DASHBOARD_SEASONS` | `yes` | Older switches, now in `DASHBOARD_AUTO_THEMES` (`no` still turns them off) |
+| `DASHBOARD_AUTO_THEMES` | *(all)* | With `auto`: which decorations come on by themselves: `winter`, `valentine`, `stpatrick`, `piday`, `spring`, `aprilfools`, `july4`, `constitution`, `autumn`, `events`, `breaks` |
+| `DASHBOARD_THEME_DATES` | *(empty)* | With `auto`: the school's own dates, e.g. `12/17=history, 10/26-10/30=autumn` |
 | `DASHBOARD_EVENT_THEMES` | `history day=history, ...` | With `auto`: events that bring a theme for their day |
 | `DASHBOARD_HOLIDAY_COLOURS` | `yes` | The theme also changes the header and highlight colours |
 | `DASHBOARD_DUCKS` | `yes` | April Fools' Day: ducks fly across |

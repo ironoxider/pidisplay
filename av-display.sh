@@ -64,6 +64,8 @@ DASHBOARD_LOGO=/var/lib/av-display/logo.png   # uploaded on the settings page
 DASHBOARD_DECORATIONS=auto
 DASHBOARD_BREAK_FIREWORKS=yes
 DASHBOARD_SEASONS=yes
+DASHBOARD_AUTO_THEMES=winter,valentine,stpatrick,piday,spring,aprilfools,july4,constitution,autumn,events,breaks
+DASHBOARD_THEME_DATES=   # the school's own dates, e.g. "12/17=history"
 DASHBOARD_HOLIDAY_COLOURS=yes
 DASHBOARD_DUCKS=yes
 DASHBOARD_PEEK=yes
@@ -223,7 +225,7 @@ start_mpv() {   # start_mpv FILES...   loops the list until stopped (sets MPV_PI
     local bar=()
     if { [ "$INFO_BAR" = yes ] || [ "$DASHBOARD" = yes ] || [ "$THISDAY" = yes ]; } && [ -f "$LIB/infobar.lua" ]; then
         bar=(--script="$LIB/infobar.lua"
-             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-thisday=$THISDAY_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-countdown_file=$DASH_COUNTDOWN,avdisplay-ducks=$DASHBOARD_DUCKS,avdisplay-peek=$DASHBOARD_PEEK,avdisplay-peek_file=$DASH_PEEK/peek.json,avdisplay-peek_minutes=$DASHBOARD_PEEK_MINUTES,avdisplay-screen_file=$SCREEN_FILE")
+             --script-opts="avdisplay-weather_file=$WEATHER_FILE,avdisplay-skip_dir=$PAGES_DIR/,avdisplay-position=$INFO_BAR_POSITION,avdisplay-clock24=$CLOCK_24H,avdisplay-bar=$INFO_BAR,avdisplay-dashboard=$DASH_PNG,avdisplay-thisday=$THISDAY_PNG,avdisplay-decorations=$DASHBOARD_DECORATIONS,avdisplay-occasion_file=$DASH_OCCASION,avdisplay-break_fireworks=$DASHBOARD_BREAK_FIREWORKS,avdisplay-seasons=$DASHBOARD_SEASONS,avdisplay-auto_themes=${DASHBOARD_AUTO_THEMES//,/ },avdisplay-logo=$DASHBOARD_LOGO,avdisplay-strips=$DASH_STRIPS,avdisplay-countdown_file=$DASH_COUNTDOWN,avdisplay-ducks=$DASHBOARD_DUCKS,avdisplay-peek=$DASHBOARD_PEEK,avdisplay-peek_file=$DASH_PEEK/peek.json,avdisplay-peek_minutes=$DASHBOARD_PEEK_MINUTES,avdisplay-screen_file=$SCREEN_FILE")
     fi
     # Straight to the screen through the GPU (no desktop), hardware decoding where the Pi has
     # it (H.265/HEVC on a Pi 5), photos shown IMAGE_SECONDS each, nothing drawn on top, and
@@ -385,6 +387,7 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --decorations "$DASHBOARD_DECORATIONS" --break-fireworks "$DASHBOARD_BREAK_FIREWORKS"
                --seasons "$DASHBOARD_SEASONS" --holiday-colours "$DASHBOARD_HOLIDAY_COLOURS"
                --event-themes "$DASHBOARD_EVENT_THEMES" --april-fools "$APRIL_FOOLS"
+               --auto-themes "$DASHBOARD_AUTO_THEMES" --theme-dates "$DASHBOARD_THEME_DATES"
                --upcoming-days "${DASHBOARD_UPCOMING_DAYS:-7}" --thumbs "$RUN_DIR/slide-thumbs")
     [ "$DASHBOARD_EMPTY_SLIDE" = yes ] && DASH_ARGS+=(--slides "$DASH_SLIDES")
     # Long lists scroll (needs Pillow, to cut the picture up); otherwise they end in "+ N more".

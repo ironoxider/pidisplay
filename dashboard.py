@@ -508,19 +508,34 @@ DECORATIONS = ["winter", "valentine", "science", "stpatrick", "piday", "spring",
 EVENT_THEMES = "history day=history, constitution day=history, science fair=science, pi day=piday"
 
 
-# The themes that come by the date (auto), first match wins: (theme, from (month, day),
-# to (month, day), only with DASHBOARD_SEASONS=yes). infobar.lua has the same list, for
-# when the dashboard hasn't said yet.
+# The themes that come by the date (auto), first match wins: (checklist key, theme,
+# from (month, day), to (month, day), a season: also needs DASHBOARD_SEASONS=yes).
+# infobar.lua has the same dates, for when the dashboard hasn't said yet.
 DATE_THEMES = [
-    ("winter", (12, 1), (1, 6), False),
-    ("valentine", (2, 7), (2, 14), False),
-    ("piday", (3, 14), (3, 14), False),
-    ("stpatrick", (3, 10), (3, 17), False),
-    ("fireworks", (7, 1), (7, 4), False),
-    ("history", (9, 17), (9, 17), False),   # Constitution Day
-    ("spring", (3, 20), (6, 15), True),
-    ("autumn", (9, 22), (11, 30), True),
+    ("winter", "winter", (12, 1), (1, 6), False),
+    ("valentine", "valentine", (2, 7), (2, 14), False),
+    ("piday", "piday", (3, 14), (3, 14), False),
+    ("stpatrick", "stpatrick", (3, 10), (3, 17), False),
+    ("july4", "fireworks", (7, 1), (7, 4), False),
+    ("constitution", "history", (9, 17), (9, 17), False),
+    ("spring", "spring", (3, 20), (6, 15), True),
+    ("autumn", "autumn", (9, 22), (11, 30), True),
 ]
+# The checklist of automatic decorations (DASHBOARD_AUTO_THEMES), in calendar order.
+AUTO_CHOICES = [
+    ("winter", "Winter lights and snow (Dec 1 – Jan 6)"),
+    ("valentine", "Valentine's hearts (Feb 7 – 14)"),
+    ("stpatrick", "St. Patrick's shamrocks (Mar 10 – 17)"),
+    ("piday", "Pi Day pies (Mar 14)"),
+    ("spring", "Spring flowers and butterflies (Mar 20 – Jun 15)"),
+    ("aprilfools", "April Fools' ducks and pop-in picture (Apr 1)"),
+    ("july4", "Fourth of July fireworks (Jul 1 – 4)"),
+    ("constitution", "Constitution Day: history theme (Sep 17)"),
+    ("autumn", "Autumn leaves (Sep 22 – Nov 30)"),
+    ("events", "Events in the schedule (Themes for events: History Day, Science Fair...)"),
+    ("breaks", "Fireworks on the last school day before a break"),
+]
+ALL_AUTO = ",".join(k for k, _ in AUTO_CHOICES)
 THEME_NAMES = {
     "winter": "Winter lights and snow", "valentine": "Valentine's hearts",
     "piday": "Pi Day pies", "stpatrick": "St. Patrick's shamrocks",
@@ -531,17 +546,51 @@ THEME_NAMES = {
 }
 
 
+def auto_set(text):
+    """"winter,valentine" -> {"winter", "valentine"} (None or "all" = everything)."""
+    if text is None or text.strip().lower() == "all":
+        return {k for k, _ in AUTO_CHOICES}
+    return {w for w in re.split(r"[\s,]+", text.lower()) if w}
+
+
+def parse_theme_dates(text):
+    """"12/17=history, 5/1-5/7=spring" -> [((12, 17), (12, 17), "history"), ...] (the school's
+    own dates, every year; "none" = no decorations then)."""
+    out = []
+    for part in re.split(r"[,;\n]", text or ""):
+        m = re.fullmatch(r"\s*(\d{1,2})/(\d{1,2})(?:\s*-\s*(\d{1,2})/(\d{1,2}))?\s*=\s*([a-z]+)\s*",
+                         part.lower())
+        if not m:
+            continue
+        start = (int(m.group(1)), int(m.group(2)))
+        end = (int(m.group(3)), int(m.group(4))) if m.group(3) else start
+        theme = m.group(5)
+        try:
+            dt.date(2000, *start), dt.date(2000, *end)   # a real day (Feb 29 too)
+        except ValueError:
+            continue
+        if theme in DECORATIONS + ["lights", "snow", "none"]:
+            out.append((start, end, theme))
+    return out
+
+
 def in_window(day, start, end):
     md = (day.month, day.day)
     return start <= md <= end if start <= end else (md >= start or md <= end)   # (winter: over New Year)
 
 
-def season(day, seasons=True):
+def date_theme(day, seasons=True, auto=None):
+    """-> (theme, window) for a date from DATE_THEMES (only the ticked ones), or (None, None)."""
+    on = auto_set(auto)
+    for key, theme, start, end, needs_seasons in DATE_THEMES:
+        if key in on and (seasons or not needs_seasons) and in_window(day, start, end):
+            return theme, (start, end)
+    return None, None
+
+
+def season(day, seasons=True, auto=None):
     """The decoration theme for a date (auto), or None."""
-    for theme, start, end, needs_seasons in DATE_THEMES:
-        if (seasons or not needs_seasons) and in_window(day, start, end):
-            return theme
-    return None
+    return date_theme(day, seasons, auto)[0]
 
 
 def parse_event_themes(text):
@@ -556,11 +605,13 @@ def parse_event_themes(text):
 
 
 def decoration(rows, now, setting="auto", break_fireworks=True, seasons=True, event_themes=EVENT_THEMES,
-               april_fools=True):
+               april_fools=True, auto=None, own_dates=""):
     """-> (theme, colours): what infobar.lua draws, and whose lights and page colours to use.
-    auto: an event today named in event_themes ("History Day"), then the last school day
-    before a break (fireworks, with the season's lights), then the date."""
-    return decoration_why(rows, now, setting, break_fireworks, seasons, event_themes, april_fools)[:2]
+    auto: an event today named in event_themes ("History Day"), then the school's own dates,
+    then the last school day before a break (fireworks, with the season's lights), then the
+    date. Only what is ticked in `auto` (DASHBOARD_AUTO_THEMES) comes on."""
+    return decoration_why(rows, now, setting, break_fireworks, seasons, event_themes, april_fools,
+                          auto, own_dates)[:2]
 
 
 def window_text(start, end):
@@ -569,51 +620,67 @@ def window_text(start, end):
 
 
 def decoration_why(rows, now, setting="auto", break_fireworks=True, seasons=True,
-                   event_themes=EVENT_THEMES, april_fools=True):
+                   event_themes=EVENT_THEMES, april_fools=True, auto=None, own_dates=""):
     """-> (theme, colours, why): decoration(), and why it was chosen, in words."""
     if setting not in ("auto", ""):
         theme = {"both": "winter"}.get(setting, setting)
         if theme in DECORATIONS + ["lights", "snow"]:
             return theme, theme, f"Decorations is set to {theme}, not auto"
         return None, None, "Decorations is set to none"
+    on = auto_set(auto)
     today = now.date()
-    titles = [r["name"] for r in rows["events"] + rows["sports"] if day_matches(r["day"], today)]
-    for words, theme in parse_event_themes(event_themes):
-        for t in titles:
-            if words in t.lower():
-                why = f'today\'s event "{t}" matches "{words}" in Themes for events'
-                return (theme, theme, why) if theme != "none" else (None, None, why)
-    here = season(today, seasons)
-    if break_fireworks and occasion(rows, now) == "break":
+    if "events" in on:
+        titles = [r["name"] for r in rows["events"] + rows["sports"] if day_matches(r["day"], today)]
+        for words, theme in parse_event_themes(event_themes):
+            for t in titles:
+                if words in t.lower():
+                    why = f'today\'s event "{t}" matches "{words}" in Themes for events'
+                    return (theme, theme, why) if theme != "none" else (None, None, why)
+    for start, end, theme in parse_theme_dates(own_dates):
+        if in_window(today, start, end):
+            why = f"it's one of your own dates ({window_text(start, end)}={theme})"
+            return (theme, theme, why) if theme != "none" else (None, None, why)
+    here, window = date_theme(today, seasons, auto)
+    if "breaks" in on and break_fireworks and occasion(rows, now) == "break":
         return "fireworks", here or "fireworks", "it's the last school day before a break"
-    if april_fools and (today.month, today.day) == (4, 1):   # ducks, and a picture that pops in
-        return "aprilfools", "aprilfools", "it's April Fools' Day"
-    for theme, start, end, needs_seasons in DATE_THEMES:
-        if theme == here:
-            return here, here, f"the date is in {window_text(start, end)}"
+    if "aprilfools" in on and april_fools and (today.month, today.day) == (4, 1):
+        return "aprilfools", "aprilfools", "it's April Fools' Day"   # ducks, and a picture that pops in
+    if here:
+        return here, here, f"the date is in {window_text(*window)}"
+    off = [key for key, theme, start, end, _ in DATE_THEMES if key not in on and in_window(today, start, end)]
+    if off:
+        return None, None, "nothing is ticked for this date (%s is unticked)" % dict(AUTO_CHOICES)[off[0]]
     return None, None, "nothing is set for this date" + ("" if seasons else " (Seasons is off)")
 
 
 def decoration_calendar(rows, today, seasons=True, event_themes=EVENT_THEMES, break_fireworks=True,
-                        april_fools=True, days=366):
+                        april_fools=True, days=366, auto=None, own_dates=""):
     """-> (by date, from the schedule): when each theme comes on.
-    by date: [(theme, "Dec 1 – Jan 6", note)] for the dates that always have one;
+    by date: [(label, "Dec 1 – Jan 6", on, note)]: the built-in dates and the school's own;
     from the schedule: [(date, theme, why)] for the next `days` days (events named in
     event_themes, and the last school days before breaks), as far ahead as the sheets and
     calendars go."""
+    on = auto_set(auto)
+    when = {key: window_text(start, end) for key, _, start, end, _ in DATE_THEMES}
+    when["aprilfools"] = "Apr 1"
     fixed = []
-    for theme, start, end, needs_seasons in DATE_THEMES:
-        note = "off (Seasons is no)" if needs_seasons and not seasons else ""
-        if theme == "piday" or theme == "stpatrick":
-            note = note or ("Pi Day wins on Mar 14" if theme == "stpatrick" else "")
-        fixed.append((theme, window_text(start, end), note))
-    fixed.append(("aprilfools", "Apr 1", "" if april_fools else "off (ducks and pop-in picture are off)"))
-    order = {"winter": (12, 1), "valentine": (2, 7), "piday": (3, 14), "stpatrick": (3, 10),
-             "aprilfools": (4, 1), "spring": (3, 20), "fireworks": (7, 1), "history": (9, 17),
-             "autumn": (9, 22)}
-    fixed.sort(key=lambda f: order.get(f[0], (13, 0)))
+    for key, label in AUTO_CHOICES:
+        if key not in when:
+            continue
+        needs = any(k == key and n for k, _, _, _, n in DATE_THEMES)
+        note = ""
+        if needs and not seasons:
+            note = "off: Seasons is no"
+        elif key == "aprilfools" and not april_fools:
+            note = "off: the ducks and the pop-in picture are both off"
+        elif key == "stpatrick":
+            note = "Pi Day wins on Mar 14"
+        fixed.append((label.split(" (")[0], when[key], key in on and not note.startswith("off"), note))
+    for start, end, theme in parse_theme_dates(own_dates):
+        fixed.append(("Your date: " + (THEME_NAMES.get(theme, "no decorations")), window_text(start, end),
+                      True, ""))
     found = []
-    themes = parse_event_themes(event_themes)
+    themes = parse_event_themes(event_themes) if "events" in on else []
     bells = bell_schedule(rows["bells"])
     for i in range(days):
         day = today + dt.timedelta(days=i)
@@ -622,11 +689,10 @@ def decoration_calendar(rows, today, seasons=True, event_themes=EVENT_THEMES, br
         if hit:
             t, words, theme = hit
             found.append((day, theme, f'"{t}"'))
-        elif break_fireworks and bells and occasion(rows, dt.datetime.combine(day, dt.time(12))) == "break":
+        elif ("breaks" in on and break_fireworks and bells
+              and occasion(rows, dt.datetime.combine(day, dt.time(12))) == "break"):
             found.append((day, "fireworks", "last school day before a break"))
     return fixed, found
-
-
 
 
 # Header and highlight colours for each theme (with DASHBOARD_HOLIDAY_COLOURS=yes). The five
@@ -1367,6 +1433,10 @@ def common_args(p):
     p.add_argument("--decorations", default="auto", help="auto or a theme: " + ", ".join(DECORATIONS))
     p.add_argument("--break-fireworks", default="yes", choices=["yes", "no"])
     p.add_argument("--seasons", default="yes", choices=["yes", "no"], help="auto: spring and autumn too")
+    p.add_argument("--auto-themes", default=ALL_AUTO,
+                   help="auto: which decorations come on by themselves (" + ALL_AUTO + ")")
+    p.add_argument("--theme-dates", default="",
+                   help='auto: the school\'s own dates, every year, e.g. "12/17=history, 5/1-5/5=spring"')
     p.add_argument("--event-themes", default=EVENT_THEMES,
                    help="events that bring a theme for their day: \"words in the title=theme, ...\"")
     p.add_argument("--holiday-colours", default="yes", choices=["yes", "no"],
@@ -1390,28 +1460,33 @@ def common_args(p):
 
 
 def print_calendar(rows, now, args):
-    theme, lights, why = decoration_why(rows, now, args.decorations, args.break_fireworks == "yes",
-                                        args.seasons == "yes", args.event_themes, args.april_fools == "yes")
+    opts = dict(setting=args.decorations, break_fireworks=args.break_fireworks == "yes",
+                seasons=args.seasons == "yes", event_themes=args.event_themes,
+                april_fools=args.april_fools == "yes", auto=args.auto_themes, own_dates=args.theme_dates)
+    theme, lights, why = decoration_why(rows, now, **opts)
     print(f"Today ({now:%a %b} {now.day}): {THEME_NAMES.get(theme, theme or 'no decorations')}, because {why}.")
     if args.decorations not in ("auto", ""):
         print("Decorations isn't auto, so the dates below don't apply until it is.")
-    fixed, found = decoration_calendar(rows, now.date(), args.seasons == "yes", args.event_themes,
-                                       args.break_fireworks == "yes", args.april_fools == "yes")
-    print("\nEvery year, by the date:")
-    for theme, when, note in fixed:
-        print(f"  {when:<16} {THEME_NAMES.get(theme, theme)}" + (f"  ({note})" if note else ""))
-    print("\nFrom the schedule (these win over the date):")
-    print("  Events whose name contains: " + ", ".join(
-        f'"{w}" -> {t}' for w, t in parse_event_themes(args.event_themes)) + " (Themes for events)")
-    if args.break_fireworks == "yes":
-        print("  Fireworks on the last school day before a break (5+ days off)")
+    del opts["setting"]
+    fixed, found = decoration_calendar(rows, now.date(), **{k: v for k, v in opts.items()})
+    print("\nBy the date, every year ([x] = ticked in Automatic decorations):")
+    for label, when, on, note in fixed:
+        print(f"  [{'x' if on else ' '}] {when:<16} {label}" + (f"  ({note})" if note else ""))
+    on = auto_set(args.auto_themes)
+    print("\nFrom the schedule (these win over the dates):")
+    if "events" in on:
+        print("  [x] Events whose name contains: " + ", ".join(
+            f'"{w}" -> {t}' for w, t in parse_event_themes(args.event_themes)) + " (Themes for events)")
+    else:
+        print("  [ ] Events in the schedule (unticked)")
+    print("  [%s] Fireworks on the last school day before a break (5+ days off)"
+          % ("x" if "breaks" in on and args.break_fireworks == "yes" else " "))
     if found:
         print("\nComing up (as far ahead as the sheets and calendars go):")
         for day, theme, why in found:
             print(f"  {day:%a %b} {day.day:<3} {THEME_NAMES.get(theme, theme)}: {why}")
     else:
-        print("\nNothing from the schedule in the coming year: no event has one of the names above"
-              " (calendars are read 15 days ahead).")
+        print("\nNothing from the schedule in the coming year (calendars are read 15 days ahead).")
 
 
 def main(argv=None):
@@ -1456,8 +1531,9 @@ def main(argv=None):
     rows = read_rows(cache)
     view = plan(rows, now, args.names, args.between_periods == "yes", args.upcoming_days,
                 args.between_title, args.countdown == "yes")
-    deco = decoration(rows, now, args.decorations, args.break_fireworks == "yes", args.seasons == "yes",
-                      args.event_themes, args.april_fools == "yes")
+    deco_why = decoration_why(rows, now, args.decorations, args.break_fireworks == "yes", args.seasons == "yes",
+                              args.event_themes, args.april_fools == "yes", args.auto_themes, args.theme_dates)
+    deco = deco_why[:2]
 
     if args.cmd == "calendar":
         print_calendar(rows, now, args)
@@ -1471,8 +1547,7 @@ def main(argv=None):
         for s in missing:
             print(f"{s}: could not be read (see the message above)")
         print(f"\nAt {now:%A %H:%M}: {view['status']} – {view['status_sub']}")
-        why = decoration_why(rows, now, args.decorations, args.break_fireworks == "yes", args.seasons == "yes",
-                             args.event_themes, args.april_fools == "yes")[2]
+        why = deco_why[2]
         print(f"  Decorations: {deco[0] or 'none'}" + (f" (with {deco[1]} lights)" if deco[1] != deco[0] else "")
               + f", because {why}")
         for sec in view["focus"]:

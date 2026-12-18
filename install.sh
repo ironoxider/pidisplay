@@ -176,6 +176,24 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-bc.$$
         echo "Added the between-classes colour setting to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD_SEASONS=' /etc/av-display.conf && ! grep -q '^DASHBOARD_AUTO_THEMES=' /etc/av-display.conf; then
+        # The checklist of automatic decorations takes over "Spring and fall" and "Fireworks
+        # before a break" (their current choice is kept: unticked if they were no).
+        auto=winter,valentine,stpatrick,piday,spring,aprilfools,july4,constitution,autumn,events,breaks
+        if grep -qE '^DASHBOARD_SEASONS=("|'"'"')?no' /etc/av-display.conf; then
+            auto=${auto/,spring/}; auto=${auto/,autumn/}
+            sed -i -E 's/^DASHBOARD_SEASONS=("|'"'"')?no("|'"'"')?/DASHBOARD_SEASONS=yes/' /etc/av-display.conf
+        fi
+        if grep -qE '^DASHBOARD_BREAK_FIREWORKS=("|'"'"')?no' /etc/av-display.conf; then
+            auto=${auto/,breaks/}
+            sed -i -E 's/^DASHBOARD_BREAK_FIREWORKS=("|'"'"')?no("|'"'"')?/DASHBOARD_BREAK_FIREWORKS=yes/' /etc/av-display.conf
+        fi
+        sed -n '/^# auto: which decorations come on by themselves/,/^DASHBOARD_THEME_DATES=/p' av-display.conf |
+            sed "s/^DASHBOARD_AUTO_THEMES=.*/DASHBOARD_AUTO_THEMES=$auto/" >/tmp/av-auto.$$
+        sed -i '/^DASHBOARD_SEASONS=/r /tmp/av-auto.'$$ /etc/av-display.conf
+        rm -f /tmp/av-auto.$$
+        echo "Added the checklist of automatic decorations, and your own dates, to /etc/av-display.conf"
+    fi
     if grep -q '^USB_FOLDER=' /etc/av-display.conf && ! grep -q '^USB_DASHBOARD=' /etc/av-display.conf; then
         grep -B2 '^USB_DASHBOARD=' av-display.conf >/tmp/av-usb.$$
         sed -i '/^USB_FOLDER=/r /tmp/av-usb.'$$ /etc/av-display.conf
