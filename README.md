@@ -285,6 +285,12 @@ scrolls, the snow falls behind the boxes.)
   an event in the sheet or calendar whose title has "History Day" or "Constitution Day" in it
   brings `history`, "Science Fair" brings `science`, "Pi Day" brings `piday`. Add your own on the
   settings page (**Themes for events**, `DASHBOARD_EVENT_THEMES`), e.g. `field day=fireworks`.
+  **To see when each theme comes on**, press **When do the decorations come on?** on the settings
+  page (or run `sudo av-display --decorations`). It lists today's theme and why, the dates for
+  every theme, and the coming days from your sheets and calendars that bring one (History Day,
+  the Science Fair, the last day before a break). If an event you expected isn't there, its
+  name doesn't contain the words in **Themes for events**, or its date isn't in the sheet's
+  Date column (calendars are only read 15 days ahead).
   **Each theme has its own colours** too: the header and highlight change to match (navy and
   gold for History Day, green and gold for St. Patrick's...). Winter keeps the school's colours.
   Turn this off with **Theme colours** (`DASHBOARD_HOLIDAY_COLOURS=no`); any of the five colour

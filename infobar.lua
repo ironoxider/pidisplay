@@ -170,11 +170,11 @@ local function theme_now()   -- -> theme name, light colours (nil = no decoratio
     elseif month == 2 and day >= 7 and day <= 14 then season = "valentine"
     elseif month == 3 and day == 14 then season = "piday"
     elseif month == 3 and day >= 10 and day <= 17 then season = "stpatrick"
+    elseif month == 4 and day == 1 and (opts.ducks == "yes" or opts.peek == "yes") then
+        season = "aprilfools"
     elseif (month == 3 and day >= 20) or month == 4 or month == 5 or (month == 6 and day <= 15) then
         season = opts.seasons == "yes" and "spring" or nil
     elseif month == 7 and day <= 4 then season = "fireworks"
-    elseif month == 4 and day == 1 and (opts.ducks == "yes" or opts.peek == "yes") then
-        season = "aprilfools"
     elseif month == 9 and day == 17 then season = "history"
     elseif (month == 9 and day >= 22) or month == 10 or month == 11 then
         season = opts.seasons == "yes" and "autumn" or nil

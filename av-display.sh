@@ -783,6 +783,12 @@ if [ "$1" = --drive ]; then
     exit
 fi
 
+if [ "$1" = --decorations ]; then   # when each decoration theme comes on (this year)
+    dashboard_args
+    python3 -I "$LIB/dashboard.py" calendar "${DASH_ARGS[@]}"
+    exit
+fi
+
 if [ "$1" = --dashboard ]; then
     [ -n "$DASHBOARD_SHEETS$DASHBOARD_CALENDARS" ] || { echo "Set DASHBOARD_SHEETS or DASHBOARD_CALENDARS in $CONF"; exit 1; }
     dashboard_args

@@ -91,7 +91,9 @@ SETTINGS = [
          "With auto: flowers and butterflies in spring, falling leaves in the fall. no = only the holidays."),
         ("DASHBOARD_EVENT_THEMES", "Themes for events", "text",
          "With auto: an event today whose title has these words brings that theme, e.g. "
-         "history day=history, science fair=science, pi day=piday. Separate them with commas."),
+         "history day=history, science fair=science, pi day=piday. Separate them with commas. The event must be "
+         "in a dashboard sheet or calendar on that day; \"When do the decorations come on?\" (top of this page) "
+         "lists the ones it finds."),
         ("DASHBOARD_HOLIDAY_COLOURS", "Theme colours", "yesno",
          "The decorations also change the header and highlight colours. The colour settings below still win."),
         ("DASHBOARD_DUCKS", "April Fools': ducks", "yesno",
@@ -502,7 +504,9 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
              '<button class="quiet">Copy the network folder now</button></form>'
              '<form method="post" action="/check"><input type=hidden name=csrf value="%s">'
              '<button class="quiet">Test the dashboard sheets and calendars</button></form>'
-             '</div></div>') % (colour, esc(state), esc(addr), csrf, csrf, csrf)
+             '<form method="post" action="/decorations"><input type=hidden name=csrf value="%s">'
+             '<button class="quiet">When do the decorations come on?</button></form>'
+             '</div></div>') % (colour, esc(state), esc(addr), csrf, csrf, csrf, csrf)
     if os.path.exists(PREVIEW):
         body += ('<div class="card"><h2>Dashboard right now</h2><img class="preview" src="/preview.png?%d" '
                  'alt="The dashboard slide"></div>') % int(os.path.getmtime(PREVIEW))
@@ -835,6 +839,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(settings_page(values, csrf, "Network folder copied.", output=out))
         if path == "/check":
             out = run([AV_DISPLAY, "--dashboard"], timeout=180)
+            return self.send(settings_page(values, csrf, output=out))
+        if path == "/decorations":
+            out = run([AV_DISPLAY, "--decorations"], timeout=180)
             return self.send(settings_page(values, csrf, output=out))
         if path == "/key":
             err = save_key(key_file(values), form.get("key", ""))
