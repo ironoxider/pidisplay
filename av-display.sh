@@ -92,7 +92,9 @@ DASHBOARD_NAMES=initial
 DASHBOARD_FETCH_MINUTES=5
 DASHBOARD_SCROLL=yes
 DASHBOARD_UPCOMING_DAYS=7
-DASHBOARD_EMPTY_SLIDE=yes
+DASHBOARD_EMPTY_SLIDE=lessons
+DASHBOARD_EMPTY_PICK=rotate
+DASHBOARD_EMPTY_PICTURE=/var/lib/av-display/empty-picture   # uploaded on the settings page
 THISDAY=no
 THISDAY_WIKIPEDIA=yes
 THISDAY_APRIL_FOOLS=yes
@@ -389,7 +391,10 @@ dashboard_args() {   # the settings dashboard.py needs, as arguments
                --event-themes "$DASHBOARD_EVENT_THEMES" --april-fools "$APRIL_FOOLS"
                --auto-themes "$DASHBOARD_AUTO_THEMES" --theme-dates "$DASHBOARD_THEME_DATES"
                --upcoming-days "${DASHBOARD_UPCOMING_DAYS:-7}" --thumbs "$RUN_DIR/slide-thumbs")
-    [ "$DASHBOARD_EMPTY_SLIDE" = yes ] && DASH_ARGS+=(--slides "$DASH_SLIDES")
+    # A photo in an empty lessons (and/or events) box: the slideshow's, or one fixed picture.
+    [ "${DASHBOARD_EMPTY_SLIDE:-no}" != no ] &&
+        DASH_ARGS+=(--slides "$DASH_SLIDES" --empty-boxes "$DASHBOARD_EMPTY_SLIDE"
+                    --empty-pick "${DASHBOARD_EMPTY_PICK:-rotate}" --empty-picture "$DASHBOARD_EMPTY_PICTURE")
     # Long lists scroll (needs Pillow, to cut the picture up); otherwise they end in "+ N more".
     DASH_SCROLL=no
     [ "$DASHBOARD_SCROLL" = yes ] && python3 -I -c 'import PIL' 2>/dev/null && DASH_SCROLL=yes

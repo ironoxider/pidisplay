@@ -1036,10 +1036,11 @@ main { display: grid; grid-template-columns: 1fr 1fr 0.92fr; grid-template-rows:
            display: flex; align-items: flex-end; justify-content: flex-end;
            font-size: 28px; font-weight: 500; color: var(--between); opacity: .85; text-align: right; }
 .focus, .tl { min-height: 0; display: flex; flex-direction: column; }
-.focus.slide { padding: 0; position: relative; }
-.focus.slide .bg { position: absolute; inset: -60px; background-size: cover;
+.slide { padding: 0; position: relative; overflow: hidden; }
+.focus.wide { grid-column: 1 / 3; }
+.slide .bg { position: absolute; inset: -60px; background-size: cover;
                    background-position: center; filter: blur(30px) brightness(.5); }
-.focus.slide img { position: relative; width: 100%; height: 100%; object-fit: contain; }
+.slide img { position: relative; width: 100%; height: 100%; object-fit: contain; }
 .dayhead { font-size: 24px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px;
            color: var(--muted); padding: 18px 0 4px; border-bottom: 2px solid var(--rule); }
 .dayhead:first-child { padding-top: 0; }
@@ -1259,12 +1260,16 @@ def render_timeline(title, items, limit, scroll=False):
     return f'<div class="card tl"><h2>{e(title)}</h2>{body}</div>'
 
 
-SLIDE_MINUTES = 2   # an empty lessons box shows a different slide this often
+SLIDE_MINUTES = 2   # an empty box shows a different photo this often (--empty-pick rotate)
 
 
-def pick_slide(list_file, now):
-    """One of the slideshow's photos (from LIST_FILE, one path per line), a new one every
-    SLIDE_MINUTES; "" if there are none."""
+def pick_slide(list_file, now, fixed="", pick="rotate"):
+    """The photo for an empty box: FIXED (a picture chosen on the settings page) when PICK is
+    "fixed"; otherwise one of the slideshow's photos (from LIST_FILE, one path per line, in name
+    order), a new one every SLIDE_MINUTES. "fixed" with no picture chosen = the first photo, so it
+    still stays put. "" if there is nothing to show."""
+    if pick == "fixed" and fixed and os.path.isfile(fixed):
+        return fixed
     try:
         with open(list_file, encoding="utf-8") as f:
             photos = [l.strip() for l in f if l.strip() and os.path.isfile(l.strip())]
@@ -1272,7 +1277,39 @@ def pick_slide(list_file, now):
         return ""
     if not photos:
         return ""
+    if pick == "fixed":
+        return photos[0]
     return photos[int(now.timestamp() // 60 // SLIDE_MINUTES) % len(photos)]
+
+
+def empty_boxes(view, which):
+    """Which of the two boxes have nothing to list and may show a photo: WHICH is lessons, events,
+    both or no ("yes", the old setting, = lessons)."""
+    which = "lessons" if which == "yes" else which
+    lessons = which in ("lessons", "both") and not view["focus"]
+    events = which in ("events", "both") and not view["timeline"]
+    return lessons, events
+
+
+def photo_why(view, args, now):
+    """One line for check: whether an empty box shows a photo right now, and which, or why not."""
+    which = "lessons" if args.empty_boxes == "yes" else args.empty_boxes
+    if which == "no" or not args.slides:
+        return "Photo in an empty box: switched off"
+    lessons, events = empty_boxes(view, which)
+    if not (lessons or events):
+        return "Photo in an empty box: none needed right now (the box has something to list)"
+    path = pick_slide(args.slides, now, args.empty_picture, args.empty_pick)
+    if not path:
+        return ("Photo in an empty box: nothing to show (no photos in the slideshow yet, or a USB "
+                "stick is shown on its own; videos, PDFs and web pages don't count)")
+    if not slide_data(path, args.thumbs):
+        return f"Photo in an empty box: {os.path.basename(path)} couldn't be opened"
+    where = "lessons and events" if lessons and events else "lessons" if lessons else "events"
+    how = ("the chosen picture" if path == args.empty_picture else
+           "the first photo by name (no picture chosen)" if args.empty_pick == "fixed" else
+           f"changes every {SLIDE_MINUTES} minutes, in name order")
+    return f"Photo in an empty box ({where}): {os.path.basename(path)} – {how}"
 
 
 def make_peek(picture, caption, folder, scale=1.0):
@@ -1392,24 +1429,28 @@ def logo_data(path):
     return "data:%s;base64,%s" % (kind, base64.b64encode(data).decode())
 
 
-def render(view, weather, title, now, logo="", colours="", scroll=False, slide=""):
+def render(view, weather, title, now, logo="", colours="", scroll=False, slide="", boxes=(True, False)):
     date = f"{now.strftime('%A, %B')} {now.day}"
     now_cls = "card now" + (" passing" if view.get("between") else "") + (" timed" if view.get("countdown") else "")
     nxt = f'<div class="next">{e(view["next"])}</div>' if view["next"] else ""
     if view.get("countdown"):
         nxt += f'<div class="cd">until {e(view["countdown"][1])}</div>'
 
-    if slide and not view["focus"]:   # nothing to list: a slide from the slideshow instead
-        focus = (f'<div class="card focus slide"><div class="bg" style="background-image:url({slide})">'
-                 f'</div><img src="{slide}" alt=""></div>')
+    def photo(cls):
+        return (f'<div class="card {cls} slide"><div class="bg" style="background-image:url({slide})">'
+                f'</div><img src="{slide}" alt=""></div>')
+    lessons, events = boxes if slide else (False, False)   # nothing to list: a photo instead
+    if lessons and events:   # both empty: one photo across the two
+        focus, tl = photo("focus wide"), ""
     else:
-        focus = f'<div class="card focus">{render_focus(view["focus"], 9, scroll)}</div>'
+        focus = photo("focus") if lessons else f'<div class="card focus">{render_focus(view["focus"], 9, scroll)}</div>'
+        tl = photo("tl") if events else render_timeline(view["timeline_title"], view["timeline"], 5, scroll)
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{font_css()}{colours}{CSS}</style></head><body>
 <header>{f'<img class="logo" src="{logo}" alt="">' if logo else ""}<div class="title">{e(title)}</div><div class="date">{e(date)}</div></header>
 <main>
  <div class="{now_cls}"><div class="status">{e(view["status"])}</div><div class="sub">{e(view["status_sub"])}</div>{nxt}</div>
  {focus}
- {render_timeline(view["timeline_title"], view["timeline"], 5, scroll)}
+ {tl}
  {render_weather(weather)}
 </main>{SCROLL_JS if scroll else ""}</body></html>
 """
@@ -1444,7 +1485,13 @@ def common_args(p):
     p.add_argument("--upcoming-days", type=int, default=7,
                    help="the calendar box also lists this many days ahead (0 = today only)")
     p.add_argument("--slides", default="", help="file listing the slideshow's photos: one fills "
-                   "the lessons box when it has nothing to show")
+                   "an empty box")
+    p.add_argument("--empty-boxes", default="lessons", choices=["lessons", "events", "both", "no", "yes"],
+                   help="which boxes show a photo when they have nothing to list")
+    p.add_argument("--empty-pick", default="rotate", choices=["rotate", "fixed"],
+                   help="rotate = the slideshow's photos in name order, a new one every "
+                   f"{SLIDE_MINUTES} minutes; fixed = always the same picture")
+    p.add_argument("--empty-picture", default="", help="the picture for --empty-pick fixed")
     p.add_argument("--thumbs", default="/run/av-display/slide-thumbs")
     p.add_argument("--april-fools", default="yes", choices=["yes", "no"],
                    help="auto: the April Fools' theme (ducks, the pop-in picture) on 1 April")
@@ -1554,15 +1601,18 @@ def main(argv=None):
             print(f"  {sec['heading']}: " + ", ".join(i["title"] for i in sec["items"]))
         print(f"  {view['timeline_title']}: " + ", ".join(
             f"[{i['head']}]" if "head" in i else f"{i['when']} {i['title']}" for i in view["timeline"]))
+        print("  " + photo_why(view, args, now))
         return 0 if not missing else 1
 
+    boxes = empty_boxes(view, args.empty_boxes) if args.slides else (False, False)
     palette = theme_colours(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS},
                             deco[1] if args.holiday_colours == "yes" else None, args.between_colour)
     colours = theme_css(args.theme, {part: getattr(args, part) for part in COLOUR_PARTS},
                         deco[1] if args.holiday_colours == "yes" else None, args.between_colour)
     page = render(view, load_weather(args.weather), args.title, now, logo_data(args.logo), colours,
                   args.scroll == "yes",
-                  slide_data(pick_slide(args.slides, now), args.thumbs) if not view["focus"] else "")
+                  slide_data(pick_slide(args.slides, now, args.empty_picture, args.empty_pick), args.thumbs)
+                  if any(boxes) else "", boxes)
     try:
         with open(args.out, encoding="utf-8") as f:
             changed = f.read() != page

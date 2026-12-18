@@ -243,9 +243,15 @@ A "Today" slide for the big screen, rebuilt every 20 seconds:
   heading ("Tomorrow", "Monday Dec 14"). Finished ones drop off. Weekly clubs are only listed
   for today, and a break that lasts several days is listed once, on its first day.
   `DASHBOARD_UPCOMING_DAYS=0` lists today only.
-- **No lessons or clubs to show?** That box shows one of the slideshow's photos instead (a
-  different one every 2 minutes), with the same rounded corners. `DASHBOARD_EMPTY_SLIDE=no`
-  leaves it saying "Nothing scheduled."
+- **No lessons or clubs to show?** That box shows a photo instead, with the same rounded
+  corners. `DASHBOARD_EMPTY_PICK=rotate` goes through the slideshow's photos in name order (not
+  at random), a new one every 2 minutes. Videos, PDF pages and web pages are skipped.
+  `DASHBOARD_EMPTY_PICK=fixed` always shows the picture uploaded on the settings page under
+  **Picture for an empty box**, so it stays put between classes. With no picture uploaded,
+  it shows the first photo by name. `DASHBOARD_EMPTY_SLIDE` picks the box: `lessons` (the
+  default), `events`, `both` (one photo across the two boxes when both are empty) or `no`
+  (the box says "Nothing scheduled."). **Test the dashboard sheets and calendars** ends with a
+  line saying which photo is showing, or why there isn't one.
 - **Weather:** now, the next hours and 5 days, for `WEATHER_ZIP`.
 
 The rest of the time it is shown first and then after every `DASHBOARD_EVERY` photos/videos. With
@@ -610,7 +616,8 @@ run `sudo systemctl restart av-display`:
 | `DASHBOARD_FETCH_MINUTES` | `5` | How often the sheets are read |
 | `DASHBOARD_SCROLL` | `yes` | Lists too long for their box scroll slowly; `no` = they end in "+ 3 more" |
 | `DASHBOARD_UPCOMING_DAYS` | `7` | The events box also lists this many days ahead; `0` = today only |
-| `DASHBOARD_EMPTY_SLIDE` | `yes` | No lessons or clubs to show: one of the slideshow's photos fills that box |
+| `DASHBOARD_EMPTY_SLIDE` | `lessons` | A box with nothing to list shows a photo: `lessons`, `events`, `both` or `no` |
+| `DASHBOARD_EMPTY_PICK` | `rotate` | `rotate` = the slideshow's photos, in name order, every 2 minutes; `fixed` = the picture uploaded on the settings page |
 | `THISDAY` | `yes` | Show the "This Day in History" slide once each time round |
 | `THISDAY_WIKIPEDIA` | `yes` | Add entries from Wikipedia to the school's own list (filtered) |
 | `THISDAY_APRIL_FOOLS` | `yes` | On April 1, made-up silly entries instead (clearly marked) |

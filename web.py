@@ -131,7 +131,13 @@ SETTINGS = [
         ("DASHBOARD_FETCH_MINUTES", "Read the sheets and calendars every (minutes)", "int", ""),
         ("DASHBOARD_SCROLL", "Scroll long lists", "yesno", "no = the list stops with \u201c+ 3 more\u201d"),
         ("DASHBOARD_UPCOMING_DAYS", "Events: days ahead", "int", "The events box lists today, then this many days ahead. 0 = today only."),
-        ("DASHBOARD_EMPTY_SLIDE", "Photo in an empty lessons box", "yesno", "When there are no lessons or clubs to show, one of the slideshow's photos fills that box."),
+        ("DASHBOARD_EMPTY_SLIDE", "Photo in an empty box", ["lessons", "events", "both", "no"],
+         "When a box has nothing to list, a photo fills it instead. lessons = the lessons and clubs box; "
+         "both = also the events box (one photo across the two when both are empty)."),
+        ("DASHBOARD_EMPTY_PICK", "Which photo", ["rotate", "fixed"],
+         "rotate = the slideshow's photos in name order, a new one every 2 minutes (videos, PDFs and web "
+         "pages are skipped). fixed = always the picture chosen under \u201cPicture for an empty box\u201d "
+         "further down, so it doesn't change between classes."),
     ]),
     ("This Day in History", [
         ("THISDAY", "Show the \u201cThis Day in History\u201d slide", "yesno",
@@ -356,6 +362,7 @@ LOGO_KINDS = [(b"\x89PNG", "png"), (b"\xff\xd8", "jpeg"), (b"GIF8", "gif")]
 
 
 PEEK_PICTURE = os.path.join(STATE_DIR, "peek-picture")   # April Fools': the picture that pops in
+EMPTY_PICTURE = os.path.join(STATE_DIR, "empty-picture")   # the fixed photo for an empty lessons box
 
 
 def logo_path(values):
@@ -426,6 +433,15 @@ main { max-width:860px; margin:0 auto; padding:20px 16px 60px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px;
         margin-bottom:18px; }
 .card h2 { font-size:18px; margin:0 0 12px; }
+details.fold { padding:0; }
+details.fold > summary { list-style:none; cursor:pointer; padding:16px 20px; display:flex; align-items:center;
+       gap:10px; border-radius:12px; }
+details.fold > summary::-webkit-details-marker { display:none; }
+details.fold > summary::before { content:"\\25B8"; color:var(--muted); font-size:15px; transition:transform .15s; }
+details.fold[open] > summary::before { transform:rotate(90deg); }
+details.fold > summary:hover { background:#f6f8fb; }
+details.fold > summary h2 { margin:0; }
+details.fold > .inner { padding:0 20px 18px; }
 .row { display:grid; grid-template-columns:minmax(0,15em) minmax(0,1fr); gap:6px 16px;
        padding:10px 0; border-top:1px solid var(--line); }
 .row:first-of-type { border-top:0; }
@@ -517,7 +533,7 @@ def field(key, label, kind, help_text, value, theme="hudson"):
             % (name, esc(label), control, help_html))
 
 
-def settings_page(values, csrf, message=None, ok=True, output=None):
+def settings_page(values, csrf, message=None, ok=True, output=None, bad_keys=None):
     state = service_state()
     colour = "var(--ok)" if state == "active" else "var(--bad)"
     addr = ", ".join("http://" + a for a in addresses()) or "?"
@@ -542,17 +558,19 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
     if os.path.exists(PREVIEW):
         body += ('<div class="card"><h2>Dashboard right now</h2><img class="preview" src="/preview.png?%d" '
                  'alt="The dashboard slide"></div>') % int(os.path.getmtime(PREVIEW))
+    body += ('<div class="actions" style="justify-content:flex-end;margin:-6px 0 10px">'
+             '<button type=button class="quiet" id=foldall style="padding:5px 12px">Open or close all</button></div>')
     body += '<form method="post" action="/save"><input type=hidden name=csrf value="%s">' % csrf
+    bad = set(bad_keys or ())
     for section, items in SETTINGS:
-        body += '<div class="card"><h2>%s</h2>' % esc(section)
-        for key, label, kind, help_text in items:
-            body += field(key, label, kind, help_text, values.get(key, ""), values.get("DASHBOARD_THEME") or "hudson")
-        body += "</div>"
+        inner = "".join(field(key, label, kind, help_text, values.get(key, ""), values.get("DASHBOARD_THEME") or "hudson")
+                        for key, label, kind, help_text in items)
+        body += fold("s-" + section, section, inner, open_=any(k in bad for k, *_ in items))
     body += ('<div class="sticky actions"><button>Save and restart the slideshow</button>'
              '<span class="help">The screen goes dark for a few seconds while it restarts.</span></div></form>')
     logo = logo_path(values)
     has_logo = os.path.isfile(logo)
-    body += ('<div class="card"><h2>Logo (for the dashboard)</h2>%s'
+    body += ('<details class="card fold" data-fold="logo"><summary><h2>Logo (for the dashboard)</h2></summary><div class="inner">%s'
              '<p class="help">A PNG with a see-through background looks best (white or light-coloured, since '
              'the header is dark blue). It appears before the title within a minute.</p>'
              '<div class="actions"><label class="button quiet" style="background:#e6ebf1;color:inherit">'
@@ -562,34 +580,27 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
              'var m=document.getElementById("logomsg");m.textContent="Uploading...";var x=new XMLHttpRequest();'
              'x.open("POST","/logo");x.setRequestHeader("X-CSRF",%s);x.onloadend=function(){'
              'if(x.status===200)location.reload();else m.textContent=x.responseText||"Upload failed"};x.send(f)};</script>'
-             '</div>') % (
+             '</div></details>') % (
         ('<p><img src="/logo.png?%d" alt="Current logo" style="max-height:88px;max-width:260px;'
          'background:#13243A;padding:10px;border-radius:8px"></p>' % int(os.path.getmtime(logo))) if has_logo else
         '<p>No logo yet.</p>',
         ('<form method="post" action="/logo-delete" style="margin:0"><input type=hidden name=csrf value="%s">'
          '<button class="quiet">Remove logo</button></form>' % csrf) if has_logo else "",
         json.dumps(csrf))
-    has_peek = os.path.isfile(PEEK_PICTURE)
-    body += ('<div class="card"><h2>April Fools\' pop-in picture</h2>%s'
-             '<p class="help">On 1 April (or whenever Decorations is aprilfools), this picture pops up from the '
-             'bottom right corner every few minutes with its caption, then drops back. A pet, a mascot, '
-             'a teacher who agreed to it... A photo from a phone is fine.</p>'
-             '<div class="actions"><label class="button quiet" style="background:#e6ebf1;color:inherit">'
-             'Choose a picture<input type=file id=peekfile accept="image/png,image/jpeg,image/gif,image/webp" hidden></label>'
-             '%s<span class="help" id=peekmsg></span></div>'
-             '<script>document.getElementById("peekfile").onchange=function(e){var f=e.target.files[0];if(!f)return;'
-             'var m=document.getElementById("peekmsg");m.textContent="Uploading...";var x=new XMLHttpRequest();'
-             'x.open("POST","/peek");x.setRequestHeader("X-CSRF",%s);x.onloadend=function(){'
-             'if(x.status===200)location.reload();else m.textContent=x.responseText||"Upload failed"};x.send(f)};</script>'
-             '</div>') % (
-        ('<p><img src="/peek.png?%d" alt="Current pop-in picture" style="max-height:160px;max-width:260px;'
-         'border-radius:10px"></p>' % int(os.path.getmtime(PEEK_PICTURE))) if has_peek else
-        '<p>No picture yet (the ducks still fly).</p>',
-        ('<form method="post" action="/peek-delete" style="margin:0"><input type=hidden name=csrf value="%s">'
-         '<button class="quiet">Remove picture</button></form>' % csrf) if has_peek else "",
-        json.dumps(csrf))
+    fixed_note = ("" if values.get("DASHBOARD_EMPTY_PICK") == "fixed" else
+                  " <b>Which photo</b> (under Dashboard) is set to rotate, so pick fixed there to use it.")
+    body += picture_card(
+        "empty", "Picture for an empty box", EMPTY_PICTURE, "/empty", "/empty.png", "/empty-delete", csrf,
+        "Shown, and kept, in the lessons box when there are no lessons or clubs to list. A poster, "
+        "the school crest, a photo from a phone..." + fixed_note,
+        "No picture yet (fixed then uses the first photo in the slideshow, by name).")
+    body += picture_card(
+        "peek", "April Fools' pop-in picture", PEEK_PICTURE, "/peek", "/peek.png", "/peek-delete", csrf,
+        "On 1 April (or whenever Decorations is aprilfools), this picture pops up from the bottom right "
+        "corner every few minutes with its caption, then drops back. A pet, a mascot, a teacher who "
+        "agreed to it... A photo from a phone is fine.", "No picture yet (the ducks still fly).")
     email = key_email(key_file(values))
-    body += ('<div class="card"><h2>Google key (for the dashboard and Google Drive)</h2>'
+    body += ('<details class="card fold" data-fold="key"><summary><h2>Google key (for the dashboard and Google Drive)</h2></summary><div class="inner">'
              '<p>%s</p>'
              '<form method="post" action="/key" id="keyform"><input type=hidden name=csrf value="%s">'
              '<input type=file accept=".json,application/json" id="keyfile">'
@@ -597,15 +608,61 @@ def settings_page(values, csrf, message=None, ok=True, output=None):
              '<div class="actions" style="margin-top:10px"><button>Upload key</button></div></form>'
              '<script>document.getElementById("keyfile").onchange=function(e){var f=e.target.files[0];'
              'if(!f)return;var r=new FileReader();r.onload=function(){document.getElementById("keytext").value=r.result};'
-             'r.readAsText(f)};</script></div>') % (
+             'r.readAsText(f)};</script></div></details>') % (
         ("Key installed. Share each sheet, calendar and the Google Drive folder with <code>%s</code>." % esc(email)) if email
         else "No key yet. Create one as described in the README, then choose the .json file here.", csrf)
-    body += ('<div class="card"><h2>Password for this page</h2>'
+    body += ('<details class="card fold" data-fold="password"><summary><h2>Password for this page</h2></summary><div class="inner">'
              '<form method="post" action="/password"><input type=hidden name=csrf value="%s">'
              '<div class="row"><label for=p1>New password</label><div><input type=password id=p1 name=p1 autocomplete=new-password></div></div>'
              '<div class="row"><label for=p2>Again</label><div><input type=password id=p2 name=p2 autocomplete=new-password></div></div>'
-             '<div class="actions"><button class="quiet">Change password</button></div></form></div>') % csrf
-    return page("Settings", body, csrf)
+             '<div class="actions"><button class="quiet">Change password</button></div></form></div></details>') % csrf
+    return page("Settings", body + FOLD_JS, csrf)
+
+
+def picture_card(key, title, path, upload_url, view_url, delete_url, csrf, help_html, none_text):
+    """A settings card with one uploaded picture: shows it, and buttons to choose or remove it.
+    HELP_HTML is trusted (written here)."""
+    has = os.path.isfile(path)
+    shown = ('<p><img src="%s?%d" alt="" style="max-height:160px;max-width:260px;border-radius:10px"></p>'
+             % (view_url, int(os.path.getmtime(path)))) if has else "<p>%s</p>" % esc(none_text)
+    remove = ('<form method="post" action="%s" style="margin:0"><input type=hidden name=csrf value="%s">'
+              '<button class="quiet">Remove picture</button></form>' % (delete_url, csrf)) if has else ""
+    return fold(key, title,
+                '%s<p class="help">%s</p>'
+                '<div class="actions"><label class="button quiet" style="background:#e6ebf1;color:inherit">'
+                'Choose a picture<input type=file id=%sfile accept="image/png,image/jpeg,image/gif,image/webp" hidden></label>'
+                '%s<span class="help" id=%smsg></span></div>'
+                '<script>document.getElementById("%sfile").onchange=function(e){var f=e.target.files[0];if(!f)return;'
+                'var m=document.getElementById("%smsg");m.textContent="Uploading...";var x=new XMLHttpRequest();'
+                'x.open("POST","%s");x.setRequestHeader("X-CSRF",%s);x.onloadend=function(){'
+                'if(x.status===200)location.reload();else m.textContent=x.responseText||"Upload failed"};x.send(f)};</script>'
+                % (shown, help_html, key, remove, key, key, key, upload_url, json.dumps(csrf)))
+
+
+def fold(key, title, inner, open_=False):
+    """A card that folds up to its title; the page remembers which ones were left open."""
+    return ('<details class="card fold" data-fold="%s"%s><summary><h2>%s</h2></summary>'
+            '<div class="inner">%s</div></details>' % (esc(key), " open" if open_ else "", esc(title), inner))
+
+
+FOLD_JS = """<script>
+(function () {
+  var folds = document.querySelectorAll('details.fold'), open = {};
+  try { open = JSON.parse(localStorage.getItem('avd-open') || '{}'); } catch (e) {}
+  folds.forEach(function (d) {
+    if (open[d.dataset.fold]) d.open = true;
+    d.addEventListener('toggle', function () {
+      open[d.dataset.fold] = d.open;
+      try { localStorage.setItem('avd-open', JSON.stringify(open)); } catch (e) {}
+    });
+  });
+  var all = document.getElementById('foldall');
+  if (all) all.onclick = function () {
+    var shut = Array.prototype.some.call(folds, function (d) { return !d.open; });
+    folds.forEach(function (d) { d.open = shut; });
+  };
+})();
+</script>"""
 
 
 def media_page(csrf, message=None, ok=True):
@@ -775,8 +832,9 @@ class Handler(BaseHTTPRequestHandler):
                 if kind:
                     return self.send(data, ctype="image/" + kind,
                                      headers=[("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")])
-        if path == "/peek.png" and os.path.isfile(PEEK_PICTURE):
-            with open(PEEK_PICTURE, "rb") as f:
+        pictures = {"/peek.png": PEEK_PICTURE, "/empty.png": EMPTY_PICTURE}
+        if path in pictures and os.path.isfile(pictures[path]):
+            with open(pictures[path], "rb") as f:
                 data = f.read()
             kind = logo_kind(data)
             if kind and kind != "svg+xml":
@@ -803,6 +861,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.upload_logo()
         if path == "/peek":
             return self.upload_peek()
+        if path == "/empty-picture":
+            return upload_picture(self, EMPTY_PICTURE, "The picture", 15, svg=False)
         form = self.form()
         if form is None:
             return self.send(b"Too large", 413, ctype="text/plain")
@@ -827,7 +887,7 @@ class Handler(BaseHTTPRequestHandler):
                 SESSIONS.pop(token, None)
             return self.redirect("/", [("Set-Cookie", "avd=; Path=/; Max-Age=0")])
         if path == "/save":
-            changes, errors = {}, []
+            changes, errors, bad = {}, [], []
             for key in ALL:
                 if key not in form:
                     continue
@@ -836,18 +896,24 @@ class Handler(BaseHTTPRequestHandler):
                 value, err = clean(key, form[key])
                 if err:
                     errors.append(err)
+                    bad.append(key)
                 elif value != values.get(key, ""):
                     changes[key] = value
             if errors:
                 merged = dict(values)
                 merged.update({k: form[k] for k in form if k in ALL and ALL[k][1] != "password"})
-                return self.send(settings_page(merged, csrf, "Not saved: " + "; ".join(errors), ok=False))
+                return self.send(settings_page(merged, csrf, "Not saved: " + "; ".join(errors), ok=False,
+                                               bad_keys=bad))
             if not changes:
                 return self.send(settings_page(values, csrf, "Nothing was changed."))
             write_settings(changes)
             restart_slideshow()
             names = ", ".join(ALL[k][0] for k in changes)
             return self.send(settings_page(read_settings(), csrf, "Saved (%s). The slideshow is restarting." % names))
+        if path == "/empty-delete":
+            if os.path.isfile(EMPTY_PICTURE):
+                os.remove(EMPTY_PICTURE)
+            return self.send(settings_page(values, csrf, "Picture removed. The dashboard updates within a minute."))
         if path == "/peek-delete":
             if os.path.isfile(PEEK_PICTURE):
                 os.remove(PEEK_PICTURE)

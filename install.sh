@@ -206,6 +206,13 @@ if [ -f /etc/av-display.conf ]; then
         rm -f /tmp/av-drive.$$
         echo "Added the Google Drive folder settings to /etc/av-display.conf"
     fi
+    if grep -q '^DASHBOARD_EMPTY_SLIDE=' /etc/av-display.conf && ! grep -q '^DASHBOARD_EMPTY_PICK=' /etc/av-display.conf; then
+        sed -i 's/^DASHBOARD_EMPTY_SLIDE=yes\b.*/DASHBOARD_EMPTY_SLIDE=lessons/; s/^DASHBOARD_EMPTY_SLIDE=no\b.*/DASHBOARD_EMPTY_SLIDE=no/' /etc/av-display.conf
+        grep -A2 '^DASHBOARD_EMPTY_PICK=' av-display.conf >/tmp/av-pick.$$
+        sed -i '/^DASHBOARD_EMPTY_SLIDE=/r /tmp/av-pick.'$$ /etc/av-display.conf
+        rm -f /tmp/av-pick.$$
+        echo "Added the fixed-picture choice for an empty lessons box to /etc/av-display.conf"
+    fi
     if grep -q '^NETWORK_SYNC_MINUTES=15$' /etc/av-display.conf; then
         sed -i 's/^NETWORK_SYNC_MINUTES=15$/NETWORK_SYNC_MINUTES=2/' /etc/av-display.conf
         echo "Network folder is now checked every 2 minutes (was the old default of 15)"
